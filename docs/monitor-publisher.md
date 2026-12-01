@@ -20,6 +20,8 @@ Restart after changing these settings. This enables automatic delivery of queued
 
 One managed monitor is selected per installation. A separate `watch --monitor webull` or `watch --monitor tradier` process remains supported with `serve --monitor none`; this is an alternative deployment, not a second monitor. Shared OS locks reject simultaneous observers. Observer errors appear in Connections; restart after fixing configuration. Running-process status is distinct from account connectivity.
 
+The standalone Alpaca observer (`python -m crier serve --monitor alpaca`) polls every ten seconds while healthy. Consecutive failures back off up to five minutes. A valid broker `Retry-After` hint can extend that delay up to 24 hours. The observer records the start and recovery of each outage and continues from the saved fill cursor.
+
 ## Receipt capture for other brokers
 
 Capture inbox accepts pasted text. It is manual evidence capture, not background notification interception, OCR, or broker verification. The optional key/value format prefills the review form:

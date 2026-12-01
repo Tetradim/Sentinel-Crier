@@ -10,6 +10,11 @@ class ExecutionStartGate {
  @Synchronized fun permits(owner:Any):Boolean = !blocked && owner in owners && admissions[owner]==epoch
  val active:Boolean @Synchronized get()=pending!=null || owners.isNotEmpty()
  val closing:Boolean @Synchronized get()=blocked
+ internal val revision:Long @Synchronized get()=epoch
+ @Synchronized internal fun confirm(reviewed:Long,enable:()->Unit) {
+  check(!blocked && reviewed==epoch) { "Execution state changed. Review Follow again." }
+  enable()
+ }
  @Synchronized fun reserve():Long { check(!blocked) { "Sign out is still stopping workers" }; return pending ?: (++epoch).also { pending=it } }
  @Synchronized fun abandon(ticket:Long) { if(pending==ticket) pending=null }
  @Synchronized fun claim(ticket:Long,owner:Any,enabled:Boolean):Boolean {

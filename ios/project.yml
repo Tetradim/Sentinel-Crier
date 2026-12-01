@@ -26,6 +26,7 @@ targets:
       - path: SentinelCrier/ConnectionRoutes.swift
       - path: SentinelCrier/AccountBankRecovery.swift
       - path: SentinelCrier/CrierAccountHome.swift
+      - path: SentinelCrier/CrierTradingStyle.swift
       - path: SentinelCrier/CrierOrdersView.swift
       - path: SentinelCrier/AlpacaWorkspace.swift
       - path: SentinelCrier/RecoveryEvidence.swift

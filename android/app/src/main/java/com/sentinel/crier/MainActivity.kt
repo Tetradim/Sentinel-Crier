@@ -211,7 +211,7 @@ class MainActivity:Activity(),RouteOwner {
     }.show()
    }; "${list.length()} receiver records" }
   }
-  button("Enable execution / Follow / reconnect") { require(!SyncService.authClosing) { "Wait for sign out to finish" }; require(Vault(this).read().has("account")) { "Connection not ready. Choose Host or Receive, then save and verify your account." }; getSharedPreferences("controls",MODE_PRIVATE).edit().putBoolean("paused",false).putBoolean("enabled",true).commit(); if(!SyncService.active(this)) SyncService.requestStart(this); status.text="Reconnecting; broker orders are reconciled before new work" }
+  button("Enable execution / Follow / reconnect") { reviewExecutionEnablement() }
   button("Pause new entries (cancel/exit stay active)") { getSharedPreferences("controls",MODE_PRIVATE).edit().putBoolean("paused",true).commit(); status.text="New entries paused; exits and cancellation remain active" }
   discordSettings(old)
   button("Unresolved orders and recovery status") { android.app.AlertDialog.Builder(this).setTitle("Execution and connection recovery").setMessage("${journal.meta("visibility")}\n${journal.meta("service")}\n${journal.meta("connection")}\n${journal.meta("status")}\n${journal.meta("protocolStatus")}\n${journal.unresolved()}\nRetain this journal. Never clear app data to resolve an unknown broker outcome.").setPositiveButton("Close",null).show() }
@@ -250,6 +250,44 @@ class MainActivity:Activity(),RouteOwner {
     "POSITIONS / RETAINED CRIER EVIDENCE\n\n"+rows.joinToString("\n\n").ifBlank { "No retained Crier positions.\nConnect and reconcile to verify brokerage holdings." }+"\n\nLocal fills only. External holdings, live quotes and P&L are unavailable here."
    },show,{ show(it.message ?: "Retained positions unavailable") })
  }
+ private fun reviewExecutionEnablement() {
+  require(!SyncService.authClosing) { "Wait for sign out to finish" }
+  val saved=Vault(this).read()
+  require(saved.has("account")) { "Connection not ready. Choose Host or Receive, then save and verify your account." }
+  if(saved.optString("role")!="follower") {
+   enableSavedExecution()
+   return
+  }
+
+  val review=FollowerEnableReview(saved)
+  val revision=lifecycleRevision
+  val executionRevision=SyncService.reviewRevision(this)
+  android.app.AlertDialog.Builder(this)
+   .setTitle("Review before enabling Follow")
+   .setMessage(review.message + "\n\nSizing and timeout shown apply to new trades. Crier reconciles existing broker orders when reconnecting.")
+   .setNegativeButton("Cancel",null)
+   .setPositiveButton("Enable Follow") { _,_ ->
+    try {
+     synchronized(SyncService::class.java) {
+      val selected=getSharedPreferences("route-selection",MODE_PRIVATE).getString("id",null) ?: routeId
+      require(!isDestroyed && foreground && revision==lifecycleRevision && selected==routeId && review.matches(Vault(this).read())) {
+       "Connection or settings changed. Review Follow again."
+      }
+      SyncService.confirmEnablement(this,executionRevision) { enableSavedExecution() }
+     }
+    } catch(error:Exception) {
+     status.text=error.message ?: "Could not enable Follow"
+    }
+   }.show()
+ }
+
+ private fun enableSavedExecution() {
+  require(!SyncService.authClosing) { "Wait for sign out to finish" }
+  getSharedPreferences("controls",MODE_PRIVATE).edit().putBoolean("paused",false).putBoolean("enabled",true).commit()
+  if(!SyncService.active(this)) SyncService.requestStart(this)
+  status.text="Reconnecting; broker orders are reconciled before new work"
+ }
+
  private fun accountBankDialog() {
   val config=Vault(this).read()
   val lifecycle=lifecycleRevision

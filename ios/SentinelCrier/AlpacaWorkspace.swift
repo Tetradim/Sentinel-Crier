@@ -168,7 +168,7 @@ final class AlpacaWorkspace: ObservableObject {
             self.journal = journal; publisher = AlpacaDiscordDelivery(journal: journal, webhook: self.webhook, defaults: defaults)
             if suppliedJournal == nil && legacyRoute { mirrorSender = try MirrorSender.local() }
             intent = try intentController ?? (folder.map { try IntentController(file: $0.appendingPathComponent("intent-v1.json")) } ?? IntentController.local())
-            intent?.executionAdmission = { [weak routeRegistry] in routeRegistry?.bankTransition != true }
+            intent?.executionAdmission = { [weak routeRegistry] in routeRegistry?.executionBlocked != true }
             try intent?.installAccountBank(bank, route: routeStorage?.route.id ?? "legacy")
             if let bound = routeStorage?.route.environment { environment = bound }
         }
@@ -204,7 +204,7 @@ final class AlpacaWorkspace: ObservableObject {
         }
         let client = makeClient(environment, credentials)
         let current = try await client.account()
-        guard routeRegistry?.bankTransition != true, foreground, generation == scopeGeneration, environment == selectedEnvironment, !Task.isCancelled else { throw AlpacaError.invalid("Connection interrupted. Reconnect explicitly.") }
+        guard routeRegistry?.executionBlocked != true, foreground, generation == scopeGeneration, environment == selectedEnvironment, !Task.isCancelled else { throw AlpacaError.invalid("Connection interrupted. Reconnect explicitly.") }
         if executionJourney, let intent, !intent.state.accountID.isEmpty, intent.state.accountID != current.id {
             throw AlpacaError.invalid("Saved channel belongs to another account. Reconnect its original keys and resolve its journal before changing accounts.")
         }
@@ -219,7 +219,7 @@ final class AlpacaWorkspace: ObservableObject {
             defer { withExtendedLifetime(lease) {} }
             try await ManagedAccountBank.verifyJournal(intent.journalFile, api: client, scope: scope, bank: bank, route: routeStorage?.route.id ?? "legacy")
             if let manualJournalFile { try await ManagedAccountBank.verifyManual(manualJournalFile, api: client, scope: scope) }
-            guard routeRegistry?.bankTransition != true, foreground, generation == scopeGeneration else { throw AlpacaError.invalid("Bank admission interrupted.") }
+            guard routeRegistry?.executionBlocked != true, foreground, generation == scopeGeneration else { throw AlpacaError.invalid("Bank admission interrupted.") }
             try intent.persistBankJournal()
             try bank.register(scope, route: routeStorage?.route.id ?? "legacy", journal: intent.journalFile, pairing: pairing.fingerprint)
         }
@@ -265,6 +265,7 @@ final class AlpacaWorkspace: ObservableObject {
     // Hold the workspace lifecycle lock from provisioning through broker activation.
     // Persist the channel before any further network operation can fail.
     func quickConnect(host: Bool, service: String, invitation: String, newInvite: Bool = false) async throws -> String? {
+        try routeRegistry?.requireNotStopping()
         guard executionJourney else { throw AlpacaError.invalid("Choose Trade or Follow before connecting a channel.") }
         guard !busy else { throw AlpacaError.invalid("Wait for the current connection operation to finish.") }
         busy = true
@@ -339,6 +340,7 @@ final class AlpacaWorkspace: ObservableObject {
         discordConfigurationChanged()
     }
     func installOAuthGrant(_ grant: ProviderGrant, owner: String, serviceURL: String, stillCurrent: () -> Bool) async throws {
+        try routeRegistry?.requireNotStopping()
         guard legacyRoute else { throw AlpacaError.invalid("Provider OAuth is available only on the original connection. Use this connection’s Alpaca API keys.") }
         guard !busy, foreground, account == nil, stillCurrent(), grant.environment == environment.rawValue,
               grant.purpose == (grant.provider == "discord" ? "alerts" : (purpose == .alerts ? "alerts" : "trade")),
@@ -585,7 +587,7 @@ final class AlpacaWorkspace: ObservableObject {
                 guard let held = currentPositions.first(where: { $0.symbol == ticket.symbol }),
                       let available = Decimal(string: held.qty_available ?? ""), available >= Decimal(ticket.quantity) else { throw AlpacaError.invalid("Available holdings changed. Review again.") }
             }
-            guard routeRegistry?.bankTransition != true, foreground, generation == scopeGeneration, self.api === api, permit.isCurrent, !Task.isCancelled else { throw AlpacaError.invalid("Trading session ended. Review again.") }
+            guard routeRegistry?.executionBlocked != true, foreground, generation == scopeGeneration, self.api === api, permit.isCurrent, !Task.isCancelled else { throw AlpacaError.invalid("Trading session ended. Review again.") }
             try ticket.validate()
             if let intent, intent.hosting {
                 guard ticket.side == "buy" else { throw AlpacaError.invalid("Use Exit on the tracked intent trade to sell mirrored holdings.") }
@@ -596,7 +598,7 @@ final class AlpacaWorkspace: ObservableObject {
             if try loadIntentPairing() != nil { throw AlpacaError.invalid("Follower pairing cannot originate trades. Use a host pairing to submit mirrored orders.") }
             if let bank, try bank.enabled(BankScope(account: account.id, environment: environment)) { throw AlpacaError.invalid("Account ID bank orders require a host pairing and tracked instruction. Connect a host before trading.") }
             try await journal.begin(ticket)
-            guard routeRegistry?.bankTransition != true, foreground, generation == scopeGeneration, self.api === api, permit.isCurrent, !Task.isCancelled else { throw AlpacaError.invalid("Trading session ended; journal retained for recovery.") }
+            guard routeRegistry?.executionBlocked != true, foreground, generation == scopeGeneration, self.api === api, permit.isCurrent, !Task.isCancelled else { throw AlpacaError.invalid("Trading session ended; journal retained for recovery.") }
             review = nil // Consume before any network await.
             do {
                 let order = try await api.submit(ticket, permit: permit)

@@ -7,19 +7,21 @@ struct CrierPositionsView: View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        Label(model.environment.rawValue.uppercased(), systemImage: "building.columns")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(model.positions.count) loaded").font(.caption).foregroundStyle(.secondary)
-                    }.listRowBackground(Color.clear)
+                    if model.account != nil {
+                        Text("\(model.positions.count) loaded")
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(CrierPalette.muted)
+                            .listRowBackground(Color.clear)
+                    }
                     if model.positions.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No positions loaded").font(.headline)
-                            Text("Connect your account, or pull down to refresh. This view shows the last loaded broker snapshot.")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 12)
+                        CrierRecordEmptyState(
+                            title: "No positions loaded",
+                            detail: "Connect your account or pull down to refresh the broker snapshot.",
+                            icon: "square.stack.3d.up"
+                        )
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     } else if !model.positions.contains(where: { symbolQuery.isEmpty || $0.symbol.localizedCaseInsensitiveContains(symbolQuery) }) {
                         Text("No symbols match your search.").foregroundStyle(.secondary)
                     }
@@ -39,14 +41,19 @@ struct CrierPositionsView: View {
                                 Spacer()
                                 Text("Avg $\(position.avg_entry_price)")
                             }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                        }.padding(.vertical, 6)
-                            .accessibilityElement(children: .combine)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .crierPanel(inset: 12)
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
                 Text(model.message).font(.footnote)
             }.listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .background(Color(red: 0.035, green: 0.045, blue: 0.06))
+                .background(CrierPalette.canvas)
                 .navigationTitle("Positions").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {

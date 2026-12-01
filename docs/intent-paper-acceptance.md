@@ -15,8 +15,8 @@ or pairing tokens. These checks require actual devices and have not been run by 
 1. Use the bundled testing relay through Host/Receive invitations to pair one paper
    host and one paper follower; customers do not need a home server or router port.
    [intent-mirroring.md](intent-mirroring.md) also covers advanced/self-hosted setup.
-   Keep iOS in the foreground. Start Android's sync service explicitly.
-2. Verify both apps show the intended paper account and selected role. Enable following.
+   Begin with Windows and Android on different networks. Keep iOS in the foreground when adding it to the trial.
+2. Verify both apps show the intended paper account and selected role. On the receiver, review the account, PAPER environment, sizing and working-entry timeout before enabling following.
 3. Keep both broker dashboards available to independently inspect order IDs, symbols,
    quantities, limit prices, status and cumulative filled quantity.
 
@@ -45,6 +45,12 @@ or pairing tokens. These checks require actual devices and have not been run by 
   not execute later. Cancel/exit controls for already tracked trades remain active.
 - Restart each app after an order exists. Confirm recovery finds the same broker
   order by client ID and does not submit it again.
+- For a definitive host entry rejection, record the corresponding cancellation
+  instruction and check the follower's broker order for a terminal state. Any
+  follower fill that raced cancellation remains a holding and needs separate
+  review. If paper does not expose this timing deterministically, record that
+  outcome and use the offline restart regression for the interruption between
+  saving the rejection and queuing its cancel.
 - Revoke the channel and verify transport stops. Inspect broker orders separately:
   revocation is not an order cancellation.
 - If an order response is ambiguous, confirm the app reports reconciliation rather

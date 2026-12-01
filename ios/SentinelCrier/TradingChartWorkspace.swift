@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Webull-inspired stock/contract chart controls, with no unlicensed demo data.
+/// Stock and contract chart controls for configured data feeds.
 /// This view intentionally owns no order-entry or account authorization logic.
 struct TradingChartWorkspace: View {
     var feed: (any LiveChartFeed)? = nil
@@ -75,19 +75,20 @@ struct TradingChartWorkspace: View {
                     .accessibilityHint("Select the exact contract from the live options chain when connected")
             }
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ChartTimeframe.allCases) { frame in
-                    Button(frame.rawValue) { savedTimeframe = frame.rawValue }
-                        .font(.caption.weight(.semibold))
-                        .frame(minWidth: 48, minHeight: 44)
-                        .padding(.horizontal, 6)
-                        .background(frame == timeframe ? Color.blue : Color.gray.opacity(0.15),
-                                    in: RoundedRectangle(cornerRadius: 7))
-                        .foregroundStyle(frame == timeframe ? .white : .primary)
-                        .accessibilityLabel("Chart timeframe " + frame.rawValue)
-                        .accessibilityValue(frame == timeframe ? "Selected" : "Not selected")
+                HStack(spacing: 4) {
+                    ForEach(ChartTimeframe.allCases) { frame in
+                        Button(frame.rawValue) { savedTimeframe = frame.rawValue }
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .padding(.horizontal, 4)
+                            .foregroundStyle(frame == timeframe ? CrierPalette.canvas : CrierPalette.muted)
+                            .background(frame == timeframe ? CrierPalette.accent : CrierPalette.raised,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .accessibilityLabel("Chart timeframe " + frame.rawValue)
+                            .accessibilityAddTraits(frame == timeframe ? [.isSelected] : [])
+                    }
                 }
-            }
+                .buttonStyle(.plain)
             }
             chartBody(height: 290)
             HStack {
@@ -146,7 +147,7 @@ struct TradingChartWorkspace: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 12)
-        .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(CrierPalette.raised, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func chartBody(height: CGFloat) -> some View {
@@ -178,8 +179,9 @@ struct TradingChartWorkspace: View {
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "chart.xyaxis.line")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
+                        .font(.title2)
+                        .foregroundStyle(CrierPalette.accent)
+                        .accessibilityHidden(true)
                     Text(showOption ? "Option contract chart unavailable" : "Stock chart unavailable")
                         .font(.headline)
                     Text(message ?? "Connect a licensed live market-data feed to view actual candles and EMAs.")
@@ -194,9 +196,9 @@ struct TradingChartWorkspace: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .padding(.horizontal, 14)
-                .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .padding(16)
+                .frame(minHeight: min(height, 220))
+                .background(CrierPalette.canvas, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }

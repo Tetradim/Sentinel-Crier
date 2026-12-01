@@ -124,6 +124,71 @@ def test_observe_authentication_and_paper_default(tmp_path, monkeypatch):
     assert 'test-secret' not in (tmp_path/'crier.sqlite3').read_bytes().decode('utf8', errors='ignore')
 
 
+def test_observer_retries_outage_without_advancing_checkpoint(tmp_path, monkeypatch):
+    from email.utils import formatdate
+    from types import SimpleNamespace
+
+    from crier import alpaca
+
+    monkeypatch.setenv('APCA_API_KEY_ID', 'test-key')
+    monkeypatch.setenv('APCA_API_SECRET_KEY', 'test-secret')
+    monkeypatch.setenv('ALPACA_ENV', 'paper')
+
+    first_fill = activity(type='partial_fill', leaves_qty='1')
+    second_fill = activity('a2', cum_qty='2', price='11.25')
+    now = 1792500000
+    retry_date = formatdate(now + 600, usegmt=True)
+    activity_responses = iter([
+        httpx.Response(200, json=[first_fill]),
+        httpx.Response(503, text='private upstream response'),
+        httpx.Response(429, headers={'Retry-After': '60'}),
+        httpx.Response(503, headers={'Retry-After': retry_date}),
+        httpx.Response(503, headers={'Retry-After': 'malformed'}),
+        httpx.Response(503, headers={'Retry-After': '3'}),
+        httpx.Response(503),
+        httpx.Response(503, headers={'Retry-After': '9' * 100}),
+        httpx.Response(200, json=[second_fill]),
+        httpx.Response(503),
+        httpx.Response(200, json=[]),
+    ])
+    cursors = []
+
+    def handle(request):
+        if request.url.path == '/v2/account':
+            return httpx.Response(200, json={'id': 'account'})
+        assert request.url.path == '/v2/account/activities/FILL'
+        cursors.append(request.url.params.get('page_token'))
+        return next(activity_responses)
+
+    client_type = httpx.Client
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(alpaca.httpx, 'Client', lambda **kw: client_type(transport=transport, **kw))
+    delays = []
+
+    def stop_after_last_poll(delay):
+        delays.append(delay)
+        if len(delays) == 11:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(alpaca, 'time', SimpleNamespace(time=lambda: now, sleep=stop_after_last_poll))
+    with pytest.raises(KeyboardInterrupt):
+        alpaca.observe(Config(data_dir=tmp_path))
+
+    assert delays == [10, 10, 60, 600, 80, 160, 300, 86400, 10, 10, 10]
+    assert cursors == [None] + ['a1'] * 8 + ['a2'] * 2
+
+    store = Store(tmp_path/'crier.sqlite3')
+    assert [job['fill']['price'] for job in store.history()] == ['11.25']
+    with store.connect() as db:
+        events = db.execute(
+            "SELECT outcome, data FROM audit WHERE outcome IN ('invalid', 'alpaca_poll_recovered') ORDER BY id"
+        ).fetchall()
+    assert [event['outcome'] for event in events] == [
+        'invalid', 'alpaca_poll_recovered', 'invalid', 'alpaca_poll_recovered',
+    ]
+    assert all('private upstream response' not in event['data'] for event in events)
+
+
 def test_repeating_full_page_is_rejected(tmp_path, monkeypatch):
     from crier import alpaca
     monkeypatch.setattr(alpaca, 'PAGE_SIZE', 1)

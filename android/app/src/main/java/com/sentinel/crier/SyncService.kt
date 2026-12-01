@@ -18,6 +18,11 @@ class SyncService:Service() {
   val active:Boolean get()=synchronized(this) { gates.values.any { it.active } }
   val authClosing:Boolean get()=closing
   fun active(context:Context)=gate(RouteStorage.id(context)).active
+  internal fun reviewRevision(context:Context)=gate(RouteStorage.id(context)).revision
+  @Synchronized internal fun confirmEnablement(context:Context,revision:Long,enable:()->Unit) {
+   check(!closing && !bankTransition) { "Execution state changed. Review Follow again." }
+   gate(RouteStorage.id(context)).confirm(revision,enable)
+  }
   const val EXPLICIT_START="com.sentinel.crier.EXPLICIT_EXECUTION_START"
   fun acceptsStart(action:String?)=action==EXPLICIT_START
   fun requestStart(context:Context) {

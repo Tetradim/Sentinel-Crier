@@ -39,18 +39,17 @@ struct CrierMarketsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TradingChartWorkspace()
-                    HStack {
-                        Image(systemName: "lock.shield")
-                            .foregroundStyle(.secondary)
-                        Text("This chart workspace is not an Alpaca quote feed. Discover tradable option contracts in Trade; live bid/ask quotes are not implemented.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    TradingChartWorkspace().crierPanel()
+                    Label("Discover supported contracts in Trade. Alpaca bid and ask quotes are unavailable in this workspace.",
+                          systemImage: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(CrierPalette.muted)
                 }
                 .padding()
             }
+            .background(CrierPalette.canvas)
             .navigationTitle("Markets")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

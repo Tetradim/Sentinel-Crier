@@ -46,3 +46,33 @@ def test_purpose_changes_only_navigation_and_signin_purpose(purpose,page,provide
     coordinator(app).choose_purpose(purpose)
     assert selected == [page]
     assert app.provider_purpose == provider
+def test_receiver_review_displays_saved_policy_and_rechecks_route(monkeypatch):
+    from crier.desktop import DesktopApp
+
+    state = {
+        'connected': True, 'account': 'account-1234', 'environment': 'paper',
+        'pair': {'role': 'follower', 'environment': 'paper'},
+        'execution': {'settings': {'execution_policy': {
+            'mode': 'fixed', 'fixed_quantity': 3, 'entry_timeout_seconds': 25}}},
+    }
+    selected = SimpleNamespace(selected='receiver')
+    sent = []
+    app = SimpleNamespace(latest=state, root=object(), worker=SimpleNamespace(connections=selected),
+                          action_epoch=1, connection_jobs=set(), notice=Value(), closing=False,
+                          stopping_all=lambda: False, submit=lambda *args, **kw: sent.append((args, kw)))
+
+    def switch_route(title, message, **kwargs):
+        assert 'PAPER' in message and '1234' in message
+        assert '3 shares or contracts' in message and '25 seconds' in message
+        selected.selected = 'other'
+        return True
+
+    monkeypatch.setattr('crier.desktop.messagebox.askyesno', switch_route)
+    DesktopApp.enable_entries(app)
+    assert sent == []
+
+    selected.selected = 'receiver'
+    monkeypatch.setattr('crier.desktop.messagebox.askyesno', lambda *a, **kw: True)
+    DesktopApp.enable_entries(app)
+    assert sent == [(('settings', {'enabled': True}), {'reviewed': (
+        'account-1234', 'paper', state['pair'], state['execution']['settings'])})]

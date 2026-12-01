@@ -18,12 +18,18 @@ struct ConnectionRoute: Codable, Identifiable {
     private let file: URL
     let bank: AccountIDBank?
     private(set) var bankTransition = false
+    fileprivate var stoppingConnections = false
+    var executionBlocked: Bool { bankTransition || stoppingConnections }
     func beginBankTransition() throws {
         guard !bankTransition else { throw AlpacaError.invalid("Account bank setup or repair is already running.") }
         bankTransition = true
     }
     func endBankTransition() { bankTransition = false }
+    func requireNotStopping() throws {
+        guard !stoppingConnections else { throw AlpacaError.invalid("Connections are stopping. Wait for them to stop, then reconnect explicitly.") }
+    }
     func requireExecutionAdmission() throws {
+        try requireNotStopping()
         guard !bankTransition else { throw AlpacaError.invalid("Account bank setup or repair is running. Wait for it to finish, then reconnect explicitly.") }
     }
     private func admitted(_ route: String, _ account: String, _ environment: AlpacaEnvironment) -> Bool {
@@ -173,21 +179,45 @@ struct ConnectionRouteStorage {
 }
 
 @MainActor final class ConnectionRoutes: ObservableObject {
+    enum StopStatus: Equatable {
+        case idle, draining, stopped
+
+        var message: String? {
+            switch self {
+            case .idle: return nil
+            case .draining: return "Stopping all connections. Waiting for in-flight work. Existing broker orders remain active."
+            case .stopped: return "All connections stopped. Existing broker orders remain active."
+            }
+        }
+    }
+
     let registry: ConnectionRouteRegistry
-    @Published private(set) var sessions: [String: AlpacaWorkspace] = [:]
+    @Published private(set) var sessions: [String: AlpacaWorkspace]
     @Published var selected: String
-    init() throws {
+    @Published private(set) var stopStatus = StopStatus.idle
+    private var stopTask: Task<Void, Never>?
+
+    convenience init() throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         let bank = try AccountIDBank.local()
-        registry = try ConnectionRouteRegistry(file: support.appendingPathComponent("connection-routes-v1.json"), bank: bank)
+        let registry = try ConnectionRouteRegistry(file: support.appendingPathComponent("connection-routes-v1.json"), bank: bank)
         try registry.reserveLegacyHistory(support: support)
+        let sessions = Dictionary(uniqueKeysWithValues: registry.routes.map { route in
+            (route.id, AlpacaWorkspace(routeStorage: ConnectionRouteStorage(route: route), routeRegistry: registry))
+        })
+        self.init(registry: registry, sessions: sessions)
+    }
+
+    init(registry: ConnectionRouteRegistry, sessions: [String: AlpacaWorkspace]) {
+        self.registry = registry
+        self.sessions = sessions
         selected = registry.selected
-        for route in registry.routes { sessions[route.id] = AlpacaWorkspace(routeStorage: ConnectionRouteStorage(route: route), routeRegistry: registry) }
     }
     var model: AlpacaWorkspace { sessions[selected]! }
     func select(_ id: String) throws { try registry.select(id); selected = id }
     func add() throws {
+        try registry.requireNotStopping()
         let route = try registry.add()
         sessions[route.id] = AlpacaWorkspace(routeStorage: ConnectionRouteStorage(route: route), routeRegistry: registry)
         selected = route.id
@@ -210,9 +240,28 @@ struct ConnectionRouteStorage {
         }
         try await selectedModel.checkAccountBank(repair: repair)
     }
-    func stopAll() async {
-        for model in sessions.values { model.oauthStopWorkers() }
-        for model in sessions.values { await model.drainStoppedWork() }
+    @discardableResult
+    func requestStopAll() -> Task<Void, Never> {
+        if let stopTask { return stopTask }
+        registry.stoppingConnections = true
+        stopStatus = .draining
+        let stoppedSessions = Array(sessions.values)
+        for model in stoppedSessions { model.oauthStopWorkers() }
+
+        let task = Task { @MainActor in
+            for model in stoppedSessions { await model.drainStoppedWork() }
+            registry.stoppingConnections = false
+            stopTask = nil
+            stopStatus = .stopped
+        }
+        stopTask = task
+        return task
+    }
+
+    func stopAll() async { await requestStopAll().value }
+
+    func dismissStopStatus() {
+        if stopStatus == .stopped { stopStatus = .idle }
     }
     func sceneActive(_ active: Bool) async {
         if !active { for model in sessions.values { model.oauthStopWorkers() } }
