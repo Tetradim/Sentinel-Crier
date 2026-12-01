@@ -5,7 +5,9 @@ Store watermarks/outbox and cursor commit together; a failed batch changes none.
 This module never submits or cancels orders. Open/close intent is UNKNOWN because
 account activities supply buy/sell, not reliable position intent.
 """
+from datetime import timezone
 from decimal import Decimal, InvalidOperation, localcontext
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -20,6 +22,9 @@ from .store import Store
 HOSTS = {'paper': 'https://paper-api.alpaca.markets', 'live': 'https://api.alpaca.markets'}
 PAGE_SIZE = 100
 MAX_PAGES = 1000
+POLL_SECONDS = 10
+MAX_BACKOFF_SECONDS = 300
+MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
 
 
 def _identity(value):
@@ -153,6 +158,26 @@ def observe(config):
         _observe(config)
 
 
+def _retry_after(error):
+    if not isinstance(error, httpx.HTTPStatusError):
+        return 0
+    value = error.response.headers.get('Retry-After', '').strip()
+    if not value:
+        return 0
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip('0')
+        if len(digits) > len(str(MAX_RETRY_AFTER_SECONDS)):
+            return MAX_RETRY_AFTER_SECONDS
+        return min(int(digits or '0'), MAX_RETRY_AFTER_SECONDS)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return min(max(0, deadline.timestamp() - time.time()), MAX_RETRY_AFTER_SECONDS)
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
 def _observe(config):
     environment = os.getenv('ALPACA_ENV', 'paper').lower()
     key, secret = os.getenv('APCA_API_KEY_ID', ''), os.getenv('APCA_API_SECRET_KEY', '')
@@ -165,6 +190,7 @@ def _observe(config):
                 'broker': 'alpaca', 'state': value, 'environment': environment,
                 'verified': True, 'updated': time.time()}),))
     state('connecting')
+    backoff = 0
     with httpx.Client(headers={'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret,
                               'Accept': 'application/json'}, timeout=20,
                       follow_redirects=False, trust_env=False) as client:
@@ -174,8 +200,16 @@ def _observe(config):
                 response.raise_for_status()
                 account = _identity(response.json().get('id'))
                 result = poll_once(store, client, account, environment)
-                state(result['state'])
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
                 state('error')
-                store.audit('invalid', {'reason': 'Alpaca poll failed; persisted cursor retained. Check credentials, activity support and connectivity.'})
-            time.sleep(10)
+                if not backoff:
+                    store.audit('invalid', {'reason': 'Alpaca poll failed; persisted cursor retained. Check credentials, activity support and connectivity.'})
+                backoff = min(max(POLL_SECONDS, backoff * 2), MAX_BACKOFF_SECONDS)
+                delay = max(backoff, _retry_after(error))
+            else:
+                state(result['state'])
+                if backoff:
+                    store.audit('alpaca_poll_recovered', {'reason': 'Alpaca polling resumed from the persisted cursor.'})
+                backoff = 0
+                delay = POLL_SECONDS
+            time.sleep(delay)

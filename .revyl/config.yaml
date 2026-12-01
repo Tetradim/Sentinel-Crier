@@ -1,0 +1,43 @@
+project:
+  id: c979e6ca-7e32-440e-809b-b1d759181b70
+session:
+  idle_timeout_seconds: 1800
+build:
+  framework: ios
+  profiles:
+    preview:
+      ios:
+        app_id: da803d78-2c14-4baf-81a3-935b10bd8145
+        setup_commands:
+          - command -v xcodegen >/dev/null || brew install xcodegen
+        build_commands:
+          - xcodegen generate --spec ios/project.yml
+          - xcodebuild -project ios/SentinelCrier.xcodeproj -scheme SentinelCrier -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES -derivedDataPath build
+        output_path: build/Build/Products/Debug-iphonesimulator/SentinelCrier.app
+      android:
+        app_id: 566b492b-5b64-4ffc-8494-88acf4877030
+        setup_commands:
+          - >-
+            curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle-8.11.1-bin.zip
+            && curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip.sha256 -o /tmp/gradle-8.11.1-bin.zip.sha256
+            && printf '%s  %s\n' "$(cat /tmp/gradle-8.11.1-bin.zip.sha256)" /tmp/gradle-8.11.1-bin.zip | sha256sum -c -
+            && unzip -q /tmp/gradle-8.11.1-bin.zip -d /tmp
+          - test -d "$ANDROID_HOME/platforms/android-35" || sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        build_commands:
+          - /tmp/gradle-8.11.1/bin/gradle -p android --no-daemon :app:assembleDebug
+        output_path: android/app/build/outputs/apk/debug/app-debug.apk
+pr_review:
+  enabled: true
+  build:
+    kind: revyl
+    profile: preview
+  proof_of_changes:
+    enabled: true
+    harness:
+      kind: revyl
+    system_prompt: >-
+      Exercise the disconnected app using read-only screens and controls.
+      Open Account, Markets, Trade, Positions, and Orders as relevant to the change.
+      Do not enter or connect brokerage credentials, enable following, submit orders,
+      pair with accounts, send Discord messages, or change live settings. If evidence
+      requires a connected account, report the blocked flow.

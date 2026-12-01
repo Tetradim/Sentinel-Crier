@@ -119,6 +119,9 @@ class IntentDevice:
         self.publish_changed.set()
         return self.status()
     def command(self,action,trade_id=None,**values):
+        return self._command(action, trade_id, values)
+
+    def _command(self, action, trade_id, values, *, rejected_event=None):
         with self.lock:
             if not self.pair or self.pair['role']!='host' or not self.engine: raise ValueError('Connect a host pairing and broker first')
             if action in ('enter','replace') and not self.engine.load_settings()['enabled']: raise ValueError('Enable this device before submitting')
@@ -129,8 +132,13 @@ class IntentDevice:
                     trade_id=str(uuid4()); sequence=1
                 else:
                     row=db.execute('SELECT payload FROM outgoing WHERE pair=? AND trade_id=? ORDER BY sequence DESC LIMIT 1',(self.fingerprint,trade_id)).fetchone()
-                    if not row: raise ValueError('Select a tracked trade')
+                    if not row:
+                        if rejected_event is not None:
+                            return
+                        raise ValueError('Select a tracked trade')
                     prior=json.loads(row['payload']); sequence=prior['sequence']+1
+                    if rejected_event is not None and prior['event_id'] != rejected_event:
+                        return
                     if any(k in values and values[k]!=prior[k] for k in ('symbol','asset')):
                         raise ValueError('Trade identity cannot change')
                     if prior['action'] in ('cancel','exit') and action in ('enter','replace'): raise ValueError('Invalidated entry cannot be reopened')
@@ -154,14 +162,34 @@ class IntentDevice:
             db.execute("""UPDATE outgoing SET state='superseded' WHERE pair=? AND state='pending' AND action IN ('enter','replace')
                 AND EXISTS (SELECT 1 FROM outgoing newer WHERE newer.pair=outgoing.pair AND newer.trade_id=outgoing.trade_id AND newer.sequence>outgoing.sequence AND newer.action IN ('cancel','exit'))""",(self.fingerprint,))
             return [dict(r) for r in db.execute("SELECT * FROM outgoing WHERE pair=? AND state='pending' ORDER BY CASE WHEN action IN ('cancel','exit') THEN 0 ELSE 1 END,sequence",(self.fingerprint,))]
+    def recover_host_cancels(self):
+        # Match the exact rejected revision so a committed cancel or newer
+        # instruction wins if recovery repeats before acknowledgement.
+        with self.lock:
+            if not self.pair or self.pair['role'] != 'host' or not self.engine:
+                return
+            for event_id, trade_id in self.engine.pending_host_cancels():
+                self._command('cancel', trade_id, {}, rejected_event=event_id)
+                self.engine.acknowledge_host_cancel(event_id)
+
     async def publish_loop(self,stop):
         async with httpx.AsyncClient(timeout=10,follow_redirects=False,trust_env=False) as client:
             failures=0
             while not stop.is_set():
                 self.publish_changed.clear()
                 if self.pair and self.pair['role']=='host' and self.engine:
-                    if not self.outgoing(): emit(self.observe,'relay_send','idle','no_work')
-                    for row in self.outgoing():
+                    try:
+                        self.recover_host_cancels()
+                        ready = self.outgoing()
+                    except Exception as exc:
+                        emit_error(self.error_log, 'intent.host_cancel_recovery_failed', exc)
+                        emit(self.observe, 'relay_send', 'degraded', 'reconciliation_required')
+                        self.message = 'Host cancellation recovery pending; relay queue retained'
+                        failures += 1
+                        ready = []
+                    if not ready and not failures:
+                        emit(self.observe,'relay_send','idle','no_work')
+                    for row in ready:
                         if stop.is_set(): break
                         try:
                             # Restore local execution after a crash between outbox commit and accept.
@@ -275,11 +303,7 @@ class IntentDevice:
                     self.reporter.changed.set()
                     reconciliation=any(r.get('state') in ('reconcile_required','waiting_for_reconciliation') or r.get('reconciliation_required') is True for r in results)
                     emit(self.observe,'execution','blocked' if reconciliation else 'healthy','reconciliation_required' if reconciliation else 'checked')
-                    if self.pair and self.pair['role']=='host':
-                        for result in results:
-                            if result.get('state')=='rejected':
-                                with self.db() as db: row=db.execute('SELECT action FROM outgoing WHERE pair=? AND trade_id=? ORDER BY sequence DESC LIMIT 1',(self.fingerprint,result['trade_id'])).fetchone()
-                                if row and row[0] in ('enter','replace'): self.command('cancel',trade_id=result['trade_id'])
+                    self.recover_host_cancels()
                 except Exception:
                     emit(self.observe,'execution','blocked','reconciliation_required')
                     self.message='Execution requires reconciliation; inspect saved orders'

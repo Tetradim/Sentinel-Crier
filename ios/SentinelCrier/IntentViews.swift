@@ -85,7 +85,36 @@ struct IntentConnectionForm: View {
         .onChange(of: service) { value in model.defaults.set(value, forKey: "connection-service-url") }
     }
 }
+struct IntentFollowerReview {
+    let account: String
+    let environment: String
+    let sizing: String
+    let timeout: String
+
+    init(accountID: String?, environment: AlpacaEnvironment, preferences: IntentPreferences) {
+        account = accountID.map { "Verified Alpaca account ending in " + String($0.suffix(4)) }
+            ?? "Alpaca account pending verification"
+        self.environment = environment.rawValue.capitalized
+        let policy = preferences.execution_policy
+        switch policy?.mode {
+        case "fixed":
+            sizing = policy?.fixed_quantity.map { "\($0) shares or contracts" } ?? "Fixed quantity"
+        case "ratio":
+            sizing = policy?.ratio_bps.map {
+                let percent = NSDecimalNumber(decimal: Decimal($0) / 100).stringValue
+                return "\(percent)% of source quantity"
+            } ?? "Source ratio"
+        case "budget":
+            sizing = policy?.budget.map { "USD \($0) entry budget" } ?? "USD entry budget"
+        default:
+            sizing = "Match source quantity"
+        }
+        timeout = policy?.entry_timeout_seconds.map { "\($0) seconds" } ?? "Off"
+    }
+}
+
 struct IntentSettingsView: View {
+    @EnvironmentObject var model: AlpacaWorkspace
     @ObservedObject var controller: IntentController
     @State private var preferences = IntentPreferences()
     @State private var selectedPolicy = false
@@ -94,9 +123,35 @@ struct IntentSettingsView: View {
     @State private var budget = "100"; @State private var notional = ""
     @State private var timed = false; @State private var timeout = 60
     @State private var message = ""
+
+    private var draftPreferences: IntentPreferences {
+        var next = preferences
+        var chosen = policy
+        chosen.fixed_quantity = chosen.mode == "fixed" ? fixed : nil
+        chosen.ratio_bps = chosen.mode == "ratio" ? ratio : nil
+        chosen.budget = chosen.mode == "budget" ? budget : nil
+        chosen.max_entry_notional = notional.isEmpty ? nil : notional
+        chosen.entry_timeout_seconds = timed ? timeout : nil
+        next.execution_policy = selectedPolicy ? chosen : nil
+        return next
+    }
+
     var body: some View {
         VStack(alignment: .leading) {
             NavigationLink("Copy dashboard") { CopyDashboardView(controller: controller) }
+            if model.purpose == .follow || controller.state.pairingRole == "follower" {
+                let review = IntentFollowerReview(accountID: model.account?.id,
+                                                  environment: model.environment,
+                                                  preferences: draftPreferences)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Review before enabling follower entries").font(.headline)
+                    Text(review.account)
+                    LabeledContent("Environment", value: review.environment)
+                    LabeledContent("Entry sizing", value: review.sizing)
+                    LabeledContent("Working entry timeout", value: review.timeout)
+                }
+                .font(.subheadline)
+            }
             Toggle("Pause new follower entries", isOn: $preferences.paused)
             Picker("Follower pricing", selection: $preferences.mode) {
                 Text("Exact source limit").tag("exact_limit")
@@ -133,14 +188,7 @@ struct IntentSettingsView: View {
             Text("Entry age is checked before submission. Day orders may remain working afterward. Pausing new entries leaves cancel and exit instructions active.").font(.footnote)
             Button("Apply follower settings") {
                 do {
-                    var next = preferences
-                    var chosen = policy
-                    chosen.fixed_quantity = chosen.mode == "fixed" ? fixed : nil
-                    chosen.ratio_bps = chosen.mode == "ratio" ? ratio : nil
-                    chosen.budget = chosen.mode == "budget" ? budget : nil
-                    chosen.max_entry_notional = notional.isEmpty ? nil : notional
-                    chosen.entry_timeout_seconds = timed ? timeout : nil
-                    next.execution_policy = selectedPolicy ? chosen : nil
+                    let next = draftPreferences
                     try controller.settings(next); preferences = next; message = "Saved."
                 } catch { message = error.localizedDescription }
             }

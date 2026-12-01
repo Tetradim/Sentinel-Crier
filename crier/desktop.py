@@ -715,7 +715,7 @@ class DesktopApp:
 
     def _activity(self, frame):
         from .desktop_trading_views import TradingWorkspace
-        view=TradingWorkspace(frame,send=self.submit,command=self.command,entry=self._entry)
+        view=TradingWorkspace(frame, send=self.submit, enable=self.enable_entries, command=self.command, entry=self._entry)
         self.trading_navigation=view.navigation
         self.trading_navigation.configure(style='Mobile.TNotebook')
         self.execution_buttons=view.execution_buttons
@@ -893,6 +893,46 @@ class DesktopApp:
 
     def connect(self):
         return self.journeys.connect()
+
+    def enable_entries(self):
+        state = self.latest
+        pair = state.get('pair') or {}
+        if not state.get('connected') or self.connection_jobs or self.closing or self.stopping_all():
+            return
+        if pair.get('role') != 'follower':
+            self.submit('settings', {'enabled': True})
+            return
+        settings = state['execution']['settings']
+        policy = settings.get('execution_policy') or {}
+        mode = policy.get('mode')
+        if mode == 'fixed':
+            sizing = f"{policy['fixed_quantity']} shares or contracts per entry"
+        elif mode == 'ratio':
+            sizing = f"{policy['ratio_bps'] / 100:g}% of the host quantity, rounded down"
+        elif mode == 'budget':
+            sizing = f"Up to ${policy['budget']} USD per entry"
+        else:
+            sizing = "Host quantity"
+        seconds = policy.get('entry_timeout_seconds')
+        timeout = f"{seconds} seconds after broker acknowledgement" if seconds else "Broker day order"
+        account, environment = state['account'], state['environment']
+        reviewed = (account, environment, dict(pair), dict(settings))
+        connections = getattr(self.worker, 'connections', None)
+        route = getattr(connections, 'selected', None)
+        epoch = self.action_epoch
+        message = "\n".join((
+            f"Alpaca account ending {account[-4:]} | {environment.upper()}",
+            f"Entry sizing  {sizing}",
+            f"Working entry timeout  {timeout}",
+        ))
+        confirmed = messagebox.askyesno('Enable following?', message, parent=self.root, default='no')
+        now = self.latest
+        current = (now.get('account'), now.get('environment'), now.get('pair'),
+                   (now.get('execution') or {}).get('settings'))
+        if (confirmed and now.get('connected') and not self.connection_jobs
+                and epoch == self.action_epoch and route == getattr(connections, 'selected', None)
+                and current == reviewed):
+            self.submit('settings', {'enabled': True}, reviewed=reviewed)
 
     def save_settings(self):
         try:

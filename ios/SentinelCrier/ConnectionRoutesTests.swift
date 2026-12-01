@@ -70,6 +70,33 @@ import XCTest
         await drain.value
         XCTAssertTrue(finished); XCTAssertTrue(drained)
     }
+    func testStopAllReportsDrainingUntilInFlightWorkFinishesAndBlocksAdmission() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let registry = try ConnectionRouteRegistry(file: folder.appendingPathComponent("routes.json"))
+        let controller = try IntentController(file: folder.appendingPathComponent("intent.json"))
+        let journal = try AlpacaJournal(file: folder.appendingPathComponent("journal.json"))
+        let workspace = AlpacaWorkspace(routeRegistry: registry, journal: journal, intentController: controller)
+        let routes = ConnectionRoutes(registry: registry, sessions: ["legacy": workspace])
+
+        var release: CheckedContinuation<Void, Never>?
+        controller.enqueueWork { await withCheckedContinuation { release = $0 } }
+        while release == nil { await Task.yield() }
+
+        let first = routes.requestStopAll()
+        XCTAssertEqual(routes.stopStatus, .draining)
+        XCTAssertThrowsError(try registry.requireExecutionAdmission())
+        let second = routes.requestStopAll()
+        XCTAssertEqual(routes.stopStatus, .draining)
+
+        release?.resume()
+        await first.value
+        await second.value
+        XCTAssertEqual(routes.stopStatus, .stopped)
+        XCTAssertNoThrow(try registry.requireExecutionAdmission())
+    }
+
     func testAccountOwnershipSurvivesDisconnectAndRestart() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

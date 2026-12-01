@@ -27,6 +27,7 @@ class TestMobileTicket:
             return variable
 
         self.view = TradingWorkspace(self.frame, send=lambda *args: self.settings.append(args),
+                                     enable=lambda: self.settings.append(('settings', {'enabled': True})),
                                      command=self.commands.append, entry=entry)
         self.root.update()
         yield

@@ -6,6 +6,8 @@ The default remains source-sized orders with requested-unit exits. Existing trad
 
 On Windows, connect as a receiver and open **Local execution settings → Follower sizing, exits & timeout**. Android and iOS expose the same choices in their local execution settings. Selecting legacy/default behavior stops applying an advanced policy to future trades; it does not change open trades.
 
+Before enabling following, review the Alpaca account, paper or live environment, entry sizing and working-entry timeout together. Windows and Android show this information in the enable confirmation. iOS shows it beside the follower settings and Apply control.
+
 | Entry sizing | Local target |
 | --- | --- |
 | Source | Source instruction's whole shares/contracts |

@@ -453,9 +453,14 @@ class DesktopSession:
         if not self.error_log: raise ValueError('Technical logging is unavailable in this session.')
         return await asyncio.to_thread(self.error_log.export,path)
 
-    def settings(self, settings):
+    def settings(self, settings, *, reviewed=None):
         if not self.device or self.closing or self.auth_closing:
             raise ValueError('Connect first.')
+        if reviewed is not None:
+            pair = {key: value for key, value in self.device.pair.items() if key != 'token'}
+            current = (self.account, self.environment, pair, self.device.engine.load_settings())
+            if current != reviewed:
+                raise ValueError('Connection or settings changed. Review them again before enabling entries.')
         result = self.device.engine.save_settings(settings)
         self.device.changed.set()
         return result

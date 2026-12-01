@@ -4,16 +4,16 @@ from tkinter import ttk
 
 
 class TradingWorkspace:
-    def __init__(self, frame, *, send, command, entry):
+    def __init__(self, frame, *, send, enable, command, entry):
         self.submit = send
         self.command = command
         self._entry = entry
         controls = ttk.Frame(frame)
         controls.pack(fill='x', pady=(0, 8))
         self.execution_buttons = []
-        for label, enabled in [('Enable new entries', True), ('Pause new entries', False)]:
-            button = ttk.Button(controls, text=label, state='disabled',
-                                command=lambda e=enabled: self.submit('settings', {'enabled': e}))
+        pause = lambda: self.submit('settings', {'enabled': False})
+        for label, action in [('Enable new entries', enable), ('Pause new entries', pause)]:
+            button = ttk.Button(controls, text=label, state='disabled', command=action)
             button.pack(side='left', padx=(0, 8))
             self.execution_buttons.append(button)
         ttk.Label(frame, style='Muted.TLabel',

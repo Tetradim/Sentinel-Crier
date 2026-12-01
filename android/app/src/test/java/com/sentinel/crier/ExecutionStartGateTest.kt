@@ -12,6 +12,20 @@ class ExecutionStartGateTest {
   gate.finishLogout(); assertFalse(gate.claim(ticket,Any(),true))
   assertTrue(gate.claim(gate.reserve(),Any(),true))
  }
+ @Test fun followReviewCannotEnableAfterStopOrDrain() {
+  val gate=ExecutionStartGate()
+  val worker=Any()
+  assertTrue(gate.claim(gate.reserve(),worker,true))
+  val reviewed=gate.revision
+  var enabled=false
+  gate.stop()
+  assertThrows(IllegalStateException::class.java) { gate.confirm(reviewed) { enabled=true } }
+  gate.drained(worker)
+  assertThrows(IllegalStateException::class.java) { gate.confirm(reviewed) { enabled=true } }
+  assertFalse(enabled)
+  gate.confirm(gate.revision) { enabled=true }
+  assertTrue(enabled)
+ }
  @Test fun oldDrainDoesNotClearNewWorkerAndDisabledStartIsRejected() {
   val gate=ExecutionStartGate(); val old=Any(); val next=Any()
   assertTrue(gate.claim(gate.reserve(),old,true)); gate.stop()

@@ -1,0 +1,13 @@
+# Local build evidence and agent installations are unnecessary for mobile builds.
+/work/
+/.agents/
+/docs/
+/desktop/
+/dist/
+/data/
+/.env*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.mobileprovision

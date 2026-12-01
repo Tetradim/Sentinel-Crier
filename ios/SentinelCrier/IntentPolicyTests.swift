@@ -5,6 +5,26 @@ final class IntentPolicyTests: XCTestCase {
     private func event(_ sequence: Int = 1, action: String = "enter", quantity: Int = 10, tradeID: String = UUID().uuidString.lowercased()) -> IntentEvent {
         IntentEvent.make(trade: tradeID, sequence: sequence, action: action, environment: .paper, symbol: "AAPL", asset: "stock", quantity: quantity, price: "10")
     }
+    func testFollowerReviewUsesVerifiedAccountAndDraftSizingAndTimeout() {
+        var preferences = IntentPreferences()
+        let pending = IntentFollowerReview(accountID: nil, environment: .paper, preferences: preferences)
+        XCTAssertEqual(pending.account, "Alpaca account pending verification")
+        XCTAssertEqual(pending.environment, "Paper")
+        XCTAssertEqual(pending.sizing, "Match source quantity")
+        XCTAssertEqual(pending.timeout, "Off")
+
+        var policy = IntentExecutionPolicy()
+        policy.mode = "fixed"
+        policy.fixed_quantity = 4
+        policy.entry_timeout_seconds = 75
+        preferences.execution_policy = policy
+        let live = IntentFollowerReview(accountID: "account-1234", environment: .live, preferences: preferences)
+        XCTAssertEqual(live.account, "Verified Alpaca account ending in 1234")
+        XCTAssertEqual(live.environment, "Live")
+        XCTAssertEqual(live.sizing, "4 shares or contracts")
+        XCTAssertEqual(live.timeout, "75 seconds")
+    }
+
     func testStrictPolicyDecodingAndLegacyDefault() throws {
         XCTAssertNil(try JSONDecoder().decode(IntentPreferences.self, from: Data("{}".utf8)).execution_policy)
         for text in [#"{"mode":"fixed","fixed_quantity":true}"#, #"{"mode":"fixed","fixed_quantity":0}"#, #"{"mode":"ratio","ratio_bps":10001}"#, #"{"mode":"budget","budget":"1e2"}"#, #"{"mode":"budget","budget":"01"}"#, #"{"mode":"source","fixed_quantity":1}"#, #"{"unknown":1}"#, #"{"entry_timeout_seconds":86401}"#] {

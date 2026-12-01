@@ -19,12 +19,15 @@ final class CustomerAcceptanceTests: XCTestCase {
         XCTAssertTrue(app.buttons["Add connection"].isHittable)
         XCTAssertTrue(app.buttons["Account ID bank"].isHittable)
         XCTAssertTrue(app.staticTexts["TOTAL ACCOUNT VALUE"].exists)
+        XCTAssertTrue(app.staticTexts["Broker environment: paper"].exists)
+        XCTAssertTrue(app.buttons["crier.account.setup"].isHittable)
         capture("ios-home-disconnected", app: app)
         app.tabBars.buttons["Orders"].tap()
         XCTAssertTrue(app.staticTexts["No saved orders loaded"].waitForExistence(timeout: 5))
         capture("ios-orders-disconnected", app: app)
         app.tabBars.buttons["Trade"].tap()
         XCTAssertTrue(app.buttons["crier.order.review"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["crier.order.review"].isHittable)
         XCTAssertFalse(app.buttons["crier.order.review"].isEnabled)
         capture("ios-trade-disconnected", app: app)
         app.tabBars.buttons["Positions"].tap()
@@ -36,6 +39,16 @@ final class CustomerAcceptanceTests: XCTestCase {
         capture("ios-recovery-disconnected", app: app)
         app.tabBars.buttons["Markets"].tap()
         capture("ios-markets-disconnected", app: app)
+    }
+
+    func testStopAllReportsCompletionAndWorkingBrokerOrders() {
+        let app = XCUIApplication()
+        app.launch()
+        let stop = app.buttons["Stop all"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        stop.tap()
+        let status = app.staticTexts["All connections stopped. Existing broker orders remain active."]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
     }
 
     func testOptionalGuidesReturnHomeWithoutConnecting() {

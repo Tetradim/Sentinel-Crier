@@ -165,3 +165,17 @@ def test_ios_wire_event_reaches_desktop_broker_without_waiting_for_fill(tmp_path
         finally:
             await session.disconnect()
     asyncio.run(run())
+
+
+def test_receiver_enable_rechecks_the_policy_at_dispatch(tmp_path):
+    async def run():
+        session = DesktopSession(tmp_path, account_lookup=account, broker_factory=Broker, start_workers=False)
+        await session.connect(json.dumps(PAIR), 'key', 'secret')
+        state = session.status()
+        reviewed = (state['account'], state['environment'], state['pair'], state['execution']['settings'])
+        session.settings({'max_age_seconds': 8})
+        with pytest.raises(ValueError, match='Review them again'):
+            session.settings({'enabled': True}, reviewed=reviewed)
+        assert not session.status()['execution']['settings']['enabled']
+        await session.disconnect()
+    asyncio.run(run())

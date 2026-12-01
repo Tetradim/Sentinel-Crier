@@ -49,7 +49,42 @@ class IntentEngine(PolicyJournal):
             if 'attempted_at' not in {r[1] for r in db.execute('PRAGMA table_info(intent_cancel_requested)')}:
                 db.execute('ALTER TABLE intent_cancel_requested ADD COLUMN attempted_at REAL')
             db.commit()
+            if self.role == 'host':
+                self._migrate_host_cancels(db)
+                db.commit()
             self.migrate_policies(db)
+
+    def _migrate_host_cancels(self, db):
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='intent_host_cancels'").fetchone():
+            return
+        db.execute('CREATE TABLE intent_host_cancels(event_id TEXT PRIMARY KEY, trade_id TEXT NOT NULL)')
+        # Seed older profiles from persisted order evidence, including
+        # rejections written before an interrupted execution cycle could settle.
+        db.execute("""INSERT OR IGNORE INTO intent_host_cancels
+            SELECT json_extract(t.data,'$.event_id'),t.id
+            FROM intent_orders o JOIN intent_trades t ON t.id=o.trade_id
+            WHERE o.side='buy' AND o.status='rejected'
+            AND json_extract(t.data,'$.sequence')=o.sequence
+            AND json_extract(t.data,'$.action') IN ('enter','replace')""")
+
+    def _stage_host_cancel(self, db, trade_id, sequence):
+        if self.role != 'host':
+            return
+        db.execute("""INSERT OR IGNORE INTO intent_host_cancels
+            SELECT json_extract(data,'$.event_id'),id FROM intent_trades
+            WHERE id=? AND json_extract(data,'$.sequence')=?
+            AND json_extract(data,'$.action') IN ('enter','replace')""", (trade_id, sequence))
+
+    def pending_host_cancels(self):
+        with self._db() as db:
+            return [(row['event_id'], row['trade_id']) for row in db.execute(
+                'SELECT event_id, trade_id FROM intent_host_cancels')]
+
+    def acknowledge_host_cancel(self, event_id):
+        with self._db() as db:
+            db.execute('DELETE FROM intent_host_cancels WHERE event_id=?', (event_id,))
+
     @contextmanager
     def _db(self):
         db=sqlite3.connect(self.path, timeout=30)
@@ -196,6 +231,8 @@ class IntentEngine(PolicyJournal):
         with self._db() as db:
             db.execute('UPDATE intent_orders SET status=?, broker_id=?, filled=? WHERE cid=?',(snap['status'],snap['id'],str(filled),order['cid']))
             self.reconcile_policy_evidence(db,order,snap)
+            if snap['status'] == 'rejected' and order['side'] == 'buy':
+                self._stage_host_cancel(db, order['trade_id'], order['sequence'])
         self._trace(order['trade_id'],'broker_reconciled',client_order_id=order['cid'],status=snap['status'],filled_qty=str(filled),avg_fill_price=str(snap.get('filled_avg_price')) if snap.get('filled_avg_price') is not None else None,broker_created_at=snap.get('created_at'),broker_filled_at=snap.get('filled_at'))
         return True
     def tick(self):
@@ -413,7 +450,10 @@ class IntentEngine(PolicyJournal):
             return {'trade_id':tid,'state':'superseded'}
         except BrokerNotSubmitted:
             self._trace(tid,'broker_submit_rejected',e['event_id'],client_order_id=cid)
-            with self._db() as db: db.execute("UPDATE intent_orders SET status='rejected' WHERE cid=?",(cid,))
+            with self._db() as db:
+                db.execute("UPDATE intent_orders SET status='rejected' WHERE cid=?", (cid,))
+                if side == 'buy':
+                    self._stage_host_cancel(db, tid, e['sequence'])
             return self._settle(tid,e,'manual_reconcile' if side=='sell' else 'rejected')
         self._trace(tid,'broker_submit_returned',e['event_id'],client_order_id=cid)
         self._reconcile(next(o for o in self._orders(tid) if o['cid']==cid))
