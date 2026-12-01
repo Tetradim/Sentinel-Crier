@@ -556,7 +556,9 @@ final class AlpacaWorkspace: ObservableObject {
             review = nil
             guard executionJourney else { throw AlpacaError.invalid("Choose Trade before reviewing an order.") }
             guard let api, let account, let journal, let price = Decimal(string: limit, locale: Locale(identifier: "en_US_POSIX")), price > 0 else { throw AlpacaError.invalid("Connect and enter a positive limit price.") }
-            guard await journal.baseline(environment: environment, accountID: account.id) != nil else { throw AlpacaError.invalid("Complete a successful refresh before trading to establish fill monitoring.") }
+            let generation = scopeGeneration
+            let selectedEnvironment = environment
+            guard await journal.baseline(environment: selectedEnvironment, accountID: account.id) != nil else { throw AlpacaError.invalid("Complete a successful refresh before trading to establish fill monitoring.") }
             let current = try await api.account()
             guard current.id == account.id, current.status == "ACTIVE", !current.account_blocked, !current.trading_blocked else { throw AlpacaError.invalid("Account cannot trade.") }
             let selected = contract?.symbol ?? symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -569,7 +571,9 @@ final class AlpacaWorkspace: ObservableObject {
                 let currentPositions = try await api.positions()
                 guard let held = currentPositions.first(where: { $0.symbol == selected }), let heldQty = Decimal(string: held.qty_available ?? ""), heldQty >= Decimal(quantity) else { throw AlpacaError.invalid("Sell orders require sufficient existing long holdings. Short opening is unsupported.") }
             }
-            let ticket = AlpacaTicket(id: "crier-" + UUID().uuidString.lowercased(), environment: environment, accountID: account.id, symbol: selected, quantity: quantity, limitPrice: price, side: sell ? "sell" : "buy", positionIntent: sell ? "sell_to_close" : (contract == nil ? nil : "buy_to_open"), multiplier: contract == nil ? 1 : 100, reviewedAt: Date())
+            guard routeRegistry?.executionBlocked != true, foreground, generation == scopeGeneration,
+                  self.api === api, !Task.isCancelled else { return }
+            let ticket = AlpacaTicket(id: "crier-" + UUID().uuidString.lowercased(), environment: selectedEnvironment, accountID: account.id, symbol: selected, quantity: quantity, limitPrice: price, side: sell ? "sell" : "buy", positionIntent: sell ? "sell_to_close" : (contract == nil ? nil : "buy_to_open"), multiplier: contract == nil ? 1 : 100, reviewedAt: Date())
             try ticket.validate(); review = ticket
             message = "Review is a local estimate, not broker approval. Expires in 60 seconds."
         }

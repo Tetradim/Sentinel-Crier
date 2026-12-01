@@ -35,6 +35,9 @@ private final class HealthMockProtocol: URLProtocol {
         if request.url?.path == "/v2/account" {
             return (200, try JSONSerialization.data(withJSONObject: ["id": "health-account", "status": "ACTIVE", "buying_power": "1", "equity": "1", "trading_blocked": false, "account_blocked": false]))
         }
+        if request.url?.path == "/v2/assets/AAPL" {
+            return (200, Data(#"{"tradable":true,"status":"active","class":"us_equity"}"#.utf8))
+        }
         return (200, Data("[]".utf8))
     }
     private func workspace(_ folder: URL, _ session: URLSession, _ health: NativeHealth) throws -> AlpacaWorkspace {
@@ -91,6 +94,47 @@ private final class HealthMockProtocol: URLProtocol {
         await fulfillment(of: [entered], timeout: 5)
         model.oauthLogout(); gate.signal(); await check.value
         XCTAssertTrue(h.snapshot().allSatisfy { $0.state == "stopped" }); XCTAssertNil(model.account)
+    }
+    func testPaperOrderReviewCannotReturnOrSubmitAfterStop() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let entered = expectation(description: "second asset check paused")
+        let gate = DispatchSemaphore(value: 0)
+        var assetChecks = 0
+        let session = network { [self] request in
+            if request.url?.path == "/v2/assets/AAPL" {
+                assetChecks += 1
+                if assetChecks == 2 {
+                    entered.fulfill()
+                    guard gate.wait(timeout: .now() + 8) == .success else { throw URLError(.timedOut) }
+                }
+            }
+            return try response(request)
+        }
+        defer { session.invalidateAndCancel() }
+        let model = try workspace(folder, session, NativeHealth(storage: Memory()))
+        model.selectPurpose(.trade)
+        await model.connect(key: "", secret: "")
+        XCTAssertEqual(model.account?.id, "health-account")
+
+        await model.prepare(symbol: " aapl ", quantity: 2, limit: "10.25", sell: false, contract: nil)
+        let ticket = try XCTUnwrap(model.review)
+        XCTAssertEqual(ticket.environment, .paper)
+        XCTAssertEqual(ticket.accountID, "health-account")
+        XCTAssertEqual(ticket.symbol, "AAPL")
+        XCTAssertEqual(ticket.quantity, 2)
+        XCTAssertEqual(ticket.limitPrice, Decimal(string: "10.25")!)
+
+        let check = Task { await model.prepare(symbol: "AAPL", quantity: 3, limit: "10.25", sell: false, contract: nil) }
+        await fulfillment(of: [entered], timeout: 5)
+        model.oauthStopWorkers()
+        gate.signal()
+        await check.value
+        XCTAssertNil(model.account)
+        XCTAssertNil(model.review)
+        await model.confirm(ticket)
+        XCTAssertTrue(model.submissions.isEmpty)
     }
     func testActualDiscordOutcomesKeepUnknownDeliveriesVisibleWithoutAutomaticRetry() async throws {
         for status in [200, 403, 429, 503] {

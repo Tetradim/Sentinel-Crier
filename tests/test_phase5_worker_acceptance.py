@@ -12,22 +12,29 @@ from test_phase5_acceptance import AcceptanceRig, AlpacaScript, ASYNC_CLIENT, SY
 
 
 class HeldHostAlpaca(AlpacaScript):
-    """Accept the order at the HTTP boundary, but withhold its POST response."""
+    """Withhold the POST response after the synthetic broker decides the outcome."""
 
     def __init__(self):
         self.post_started = threading.Event()
         self.release_response = threading.Event()
         self.post_returned = threading.Event()
+        self.reject_order = False
         super().__init__('synthetic-held-host')
 
     def respond(self, request):
-        response = super().respond(request)
-        if request.method == 'POST' and request.url.path == '/v2/orders':
-            self.post_started.set()
-            # Also bound the thread itself if cleanup regresses.
-            if not self.release_response.wait(15):
-                raise AssertionError('Test failed to release the held broker response')
-            self.post_returned.set()
+        if request.method != 'POST' or request.url.path != '/v2/orders':
+            return super().respond(request)
+        if self.reject_order:
+            assert request.url.host == 'paper-api.alpaca.markets'
+            self.posts.append(json.loads(request.content))
+            response = httpx.Response(400, json={'message': 'Synthetic broker rejection'})
+        else:
+            response = super().respond(request)
+        self.post_started.set()
+        # Also bound the thread itself if cleanup regresses.
+        if not self.release_response.wait(15):
+            raise AssertionError('Test failed to release the held broker response')
+        self.post_returned.set()
         return response
 
 
@@ -115,7 +122,7 @@ def reconciliations(device):
         return db.execute("SELECT count(*) FROM intent_trace WHERE stage='broker_reconciled'").fetchone()[0]
 
 
-async def restart_and_replay(rig, transport, events):
+async def restart_and_replay(rig, transport, events, *, orders_settled=False):
     """Replay lost publish/cursor acknowledgements through restarted workers."""
     rig.host = IntentDevice(rig.folder / 'host', rig.host_api.broker)
     rig.follower = IntentDevice(rig.folder / 'follower', rig.follower_api.broker)
@@ -134,10 +141,11 @@ async def restart_and_replay(rig, transport, events):
                          'republished durable outbox')
         await eventually(lambda: len(transport.delivered) >= deliveries + len(events),
                          'replayed relay stream')
-        await eventually(lambda: reconciliations(rig.follower) > before,
-                         'restarted follower broker reconciliation')
-        await eventually(lambda: reconciliations(rig.host) > host_before,
-                         'restarted host broker reconciliation')
+        if not orders_settled:
+            await eventually(lambda: reconciliations(rig.follower) > before,
+                             'restarted follower broker reconciliation')
+            await eventually(lambda: reconciliations(rig.host) > host_before,
+                             'restarted host broker reconciliation')
         await eventually(lambda: not rig.host.outgoing(), 'restarted publisher acknowledgement')
         # An unsent entry is superseded by its later cancellation; reconnect
         # republishes the latest intent while the receiver replays both records.
@@ -198,5 +206,40 @@ def test_phase5_workers_cancel_propagates_while_host_response_held_and_restarts(
             assert device.engine.status()['trades'][0]['invalid']
             assert device.engine.status()['orders'][0]['status'] == 'canceled'
         assert len(rig.host_api.cancels) == len(rig.follower_api.cancels) == 1
+
+    rig.runner.run(run())
+
+
+def test_phase5_workers_host_rejection_preserves_follower_partial_fill_on_replay(worker_rig):
+    rig, transport = worker_rig
+    rig.host_api.reject_order = True
+
+    def follower_order():
+        return next(iter(rig.follower.engine.status()['orders']), {})
+
+    async def run():
+        entry = rig.host.command('enter', symbol=SYMBOL, asset='option',
+                                 quantity=4, limit_price='0.20')
+        async with workers(rig):
+            await eventually(lambda: bool(rig.follower_api.orders), 'follower broker acceptance')
+            rig.follower_api.fill(next(iter(rig.follower_api.orders)), 1)
+            assert not rig.host_api.post_returned.is_set()
+            rig.host_api.release_response.set()
+            await eventually(lambda: follower_order().get('status') == 'canceled',
+                             'follower cancellation after host rejection')
+            assert follower_order()['filled'] == '1'
+            host = rig.host.engine.status()
+            assert host['orders'][0]['status'] == 'rejected'
+            cancellation = host['trades'][0]['event']
+            assert cancellation['action'] == 'cancel'
+            assert transport.published == [entry.event_id, cancellation['event_id']]
+
+        await restart_and_replay(rig, transport, [entry, type(entry).model_validate(cancellation)],
+                                 orders_settled=True)
+        assert follower_order()['status'] == 'canceled'
+        assert follower_order()['filled'] == '1'
+        assert rig.host_api.orders == {}
+        assert rig.host_api.cancels == []
+        assert len(rig.follower_api.cancels) == 1
 
     rig.runner.run(run())
