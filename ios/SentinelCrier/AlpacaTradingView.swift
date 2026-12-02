@@ -45,7 +45,7 @@ struct AlpacaTradingView: View {
                             Picker("Contract", selection: $contractID) {
                                 Text("Choose contract").tag("")
                                 ForEach(model.contracts) { Text($0.name).tag($0.id) }
-                            }
+                            }.pickerStyle(.navigationLink)
                             if let selected = model.contracts.first(where: { $0.id == contractID }) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
