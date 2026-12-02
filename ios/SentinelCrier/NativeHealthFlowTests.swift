@@ -136,6 +136,63 @@ private final class HealthMockProtocol: URLProtocol {
         await model.confirm(ticket)
         XCTAssertTrue(model.submissions.isEmpty)
     }
+    func testRateLimitedPaperOptionConfirmationSavesNoHostInstruction() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let symbol = "SPY261211C00500000"
+        var accountRequests = 0
+        let session = network { [self] request in
+            XCTAssertEqual(request.httpMethod, "GET", "Rate-limited confirmation must never publish or submit")
+            switch request.url?.path {
+            case "/v2/account":
+                accountRequests += 1
+                if accountRequests == 3 { return (429, Data("{}".utf8)) }
+                let account: [String: Any] = [
+                    "id": "health-account", "status": "ACTIVE", "buying_power": "1000", "equity": "1000",
+                    "trading_blocked": false, "account_blocked": false, "options_trading_level": 3
+                ]
+                return (200, try JSONSerialization.data(withJSONObject: account))
+            case "/v2/options/contracts":
+                let contract: [String: Any] = [
+                    "id": "synthetic-option", "symbol": symbol, "name": "SPY Dec 11 2026 500 Call",
+                    "status": "active", "tradable": true, "expiration_date": "2026-12-11",
+                    "strike_price": "500", "type": "call", "size": "100"
+                ]
+                return (200, try JSONSerialization.data(withJSONObject: ["option_contracts": [contract]]))
+            default:
+                return try response(request)
+            }
+        }
+        defer { session.invalidateAndCancel() }
+        let model = try workspace(folder, session, NativeHealth(storage: Memory()))
+        model.selectPurpose(.trade)
+        await model.connect(key: "", secret: "")
+        let intent = try XCTUnwrap(model.intent)
+        let pairing = IntentPairing(url: URL(string: "https://relay.example")!,
+                                   token: String(repeating: "t", count: 40), environment: .paper, role: "host")
+        let broker = AlpacaREST(environment: .paper, credentials: AlpacaCredentials(key: "synthetic", secret: "synthetic"), session: session)
+        try intent.connect(api: broker, account: "health-account", pairing: pairing, startWorkers: false)
+        XCTAssertTrue(intent.hosting)
+
+        await model.discover(symbol: "SPY", expiration: "2026-12-11")
+        let contract = try XCTUnwrap(model.contracts.first)
+        await model.prepare(symbol: "SPY", quantity: 1, limit: "0.05", sell: false, contract: contract)
+        let ticket = try XCTUnwrap(model.review)
+        XCTAssertEqual(ticket.symbol, symbol)
+        XCTAssertEqual(ticket.multiplier, 100)
+        XCTAssertEqual(accountRequests, 2)
+
+        await model.confirm(ticket)
+
+        XCTAssertEqual(accountRequests, 3)
+        XCTAssertEqual(model.message, AlpacaError.http(429).localizedDescription)
+        XCTAssertEqual(model.review, ticket)
+        XCTAssertTrue(model.submissions.isEmpty)
+        XCTAssertTrue(intent.state.trades.isEmpty)
+        XCTAssertTrue(intent.state.outgoing.isEmpty)
+    }
     func testActualDiscordOutcomesKeepUnknownDeliveriesVisibleWithoutAutomaticRetry() async throws {
         for status in [200, 403, 429, 503] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
