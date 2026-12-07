@@ -616,7 +616,8 @@ final class AlpacaWorkspace: ObservableObject {
     }
     func cancel(_ submission: AlpacaJournal.Submission) async {
         await perform {
-            guard executionJourney, foreground, let api, let account, submission.ticket.environment == environment, submission.ticket.accountID == account.id, let order = submission.order else { throw AlpacaError.invalid("Reconcile the broker order before cancellation.") }
+            guard executionJourney, foreground, let api, let account, submission.ticket.environment == environment, submission.ticket.accountID == account.id else { throw AlpacaError.invalid("Reconnect the original broker account before cancellation.") }
+            guard let order = submission.cancellableOrder else { throw AlpacaError.invalid("Cancellation requires a working broker order. Refresh to check its status.") }
             let generation = scopeGeneration; let permit = effectPermit
             let current = try await api.account()
             guard foreground, generation == scopeGeneration, self.api === api, permit.isCurrent, !Task.isCancelled else { throw AlpacaError.invalid("Trading session ended; cancellation not sent.") }

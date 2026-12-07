@@ -4,10 +4,16 @@ import Foundation
 // Unknown submissions survive termination and are reconciled, never resubmitted.
 actor AlpacaJournal {
     struct Submission: Codable, Identifiable {
+        static let terminalStates: Set<String> = ["filled", "canceled", "expired", "rejected", "replaced"]
         var id: String { ticket.id }
         let ticket: AlpacaTicket
         var order: AlpacaOrder?
         var state: String
+
+        var cancellableOrder: AlpacaOrder? {
+            guard let order, !Self.terminalStates.contains(order.status) else { return nil }
+            return order
+        }
     }
     struct Delivery: Codable, Identifiable {
         let id: String

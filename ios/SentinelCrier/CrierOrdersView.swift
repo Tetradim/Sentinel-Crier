@@ -3,7 +3,7 @@ import SwiftUI
 struct CrierOrdersView: View {
     @EnvironmentObject var model: AlpacaWorkspace
     @State private var workingOnly = false
-    private let terminal: Set<String> = ["filled", "canceled", "expired", "rejected", "replaced"]
+    private let terminal = AlpacaJournal.Submission.terminalStates
     private var orders: [AlpacaJournal.Submission] {
         model.submissions.reversed().filter { !workingOnly || !terminal.contains($0.state) }
     }
@@ -43,7 +43,7 @@ struct CrierOrdersView: View {
                                 Text("Client ID: " + submission.id).font(.caption).textSelection(.enabled)
                                 if let order = submission.order {
                                     Text("Broker ID: " + order.id).font(.caption).textSelection(.enabled)
-                                    if !terminal.contains(order.status) {
+                                    if submission.cancellableOrder != nil {
                                         Button("Request cancellation", role: .destructive) { Task { await model.cancel(submission) } }.frame(minHeight: 44).disabled(model.busy)
                                     }
                                 } else {

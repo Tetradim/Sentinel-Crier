@@ -100,7 +100,7 @@ struct AlpacaTradingView: View {
                             VStack(alignment: .leading) {
                                 Text("\(submission.ticket.symbol) • \(submission.state)")
                                 Text(submission.id).font(.caption).textSelection(.enabled)
-                                if submission.order != nil {
+                                if submission.cancellableOrder != nil {
                                     Button("Request cancellation", role: .destructive) { Task { await model.cancel(submission) } }.disabled(model.busy)
                                 }
                             }

@@ -21,6 +21,17 @@ final class AlpacaTests: XCTestCase {
         XCTAssertEqual(body["client_order_id"], "crier-test")
         XCTAssertNil(body["position_intent"])
     }
+    func testCancellationRequiresAWorkingBrokerOrder() {
+        let request = ticket()
+        var submission = AlpacaJournal.Submission(ticket: request, order: nil, state: "unknown")
+        XCTAssertNil(submission.cancellableOrder)
+        for status in ["new", "partially_filled", "filled", "canceled", "expired", "rejected", "replaced"] {
+            submission.order = AlpacaOrder(id: "broker-1", client_order_id: request.id, symbol: request.symbol,
+                status: status, qty: "2", limit_price: "2", filled_qty: "0", filled_avg_price: nil, side: "buy")
+            submission.state = status
+            XCTAssertEqual(submission.cancellableOrder != nil, ["new", "partially_filled"].contains(status), status)
+        }
+    }
     func testSubmissionSurvivesRestartAndCannotRepeat() async throws {
         let url = file(); defer { try? FileManager.default.removeItem(at: url) }
         let first = try AlpacaJournal(file: url)
