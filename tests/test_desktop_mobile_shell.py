@@ -10,6 +10,44 @@ def app_at(parent):
     return root,worker,DesktopApp(root,worker,check_updates=False)
 
 
+def test_feature_tutorial_opens_on_first_visible_launch_and_can_be_reopened(desktop_tk_root, tmp_path):
+    marker = tmp_path / 'feature-tutorial-seen'
+
+    def launch():
+        root = tk.Toplevel(desktop_tk_root)
+        root.withdraw()
+        worker = Worker()
+        app = DesktopApp(root, worker, check_updates=False, tutorial_marker=marker)
+        return root, worker, app
+
+    root, _, app = launch()
+    try:
+        root.update_idletasks()
+        assert app.tutorial_window is None
+        root.deiconify()
+        root.update()
+        assert app.tutorial_window.window.winfo_exists()
+        app.tutorial_window.dismiss.invoke()
+        assert marker.is_file()
+    finally:
+        root.destroy()
+
+    root, worker, app = launch()
+    try:
+        root.deiconify()
+        root.update()
+        assert app.tutorial_window is None
+        worker.calls.clear()
+        app.mobile_shell.tutorial.invoke()
+        window = app.tutorial_window
+        app.mobile_shell.tutorial.invoke()
+        assert app.tutorial_window is window
+        assert window.window.grab_current() is None
+        assert not worker.calls
+    finally:
+        root.destroy()
+
+
 def test_primary_mobile_navigation_selects_real_pages_without_network(desktop_tk_root):
     root,worker,app=app_at(desktop_tk_root)
     try:

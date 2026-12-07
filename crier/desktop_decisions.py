@@ -13,9 +13,10 @@ class DecisionPanel:
         self.rows = []
         self.selected = None
         self.revision = 0
-        self.summary = tk.StringVar(value='Reconnect and select a tracked trade to read its local evidence.')
+        self.visible = False
+        self.summary = tk.StringVar(value='Saved trade records appear here for the selected connection.')
         ttk.Label(frame, text='What happened?', style='Section.TLabel').pack(anchor='w')
-        ttk.Label(frame, text='Recent recorded steps for this connection. These are local observations, not a current broker-health check.',
+        ttk.Label(frame, text='Saved trade events for this connection, available offline. For current order status, check the broker.',
                   wraplength=650, style='Muted.TLabel').pack(anchor='w', pady=6)
         controls = ttk.Frame(frame)
         controls.pack(fill='x', pady=6)
@@ -24,7 +25,7 @@ class DecisionPanel:
         actions = ttk.Frame(controls)
         actions.pack(fill='x', pady=(6,0))
         self.choice.bind('<<ComboboxSelected>>', self.select)
-        ttk.Button(actions, text='Read local evidence', command=self.load).pack(side='left', padx=6)
+        ttk.Button(actions, text='Refresh records', command=self.refresh).pack(side='left', padx=6)
         ttk.Button(actions, text='Detailed timeline', command=self.open_details).pack(side='left')
         body = ttk.Frame(frame)
         body.pack(fill='both', expand=True)
@@ -45,16 +46,39 @@ class DecisionPanel:
 
     def render_state(self, state):
         context = (self.epoch(), state.get('account'), state.get('environment'), state.get('mode'), bool(state.get('connected')))
-        execution = state.get('execution') or {}
-        rows = execution.get('trades', []) if state.get('connected') else []
-        rows = sorted(rows, key=lambda row: str(row.get('event', {}).get('created_at', '')), reverse=True)[:50]
-        previous = self.selected
         if context != self.context:
             self.context = context
-            previous = None
             self.revision += 1
-            self.summary.set('Select a tracked trade, then read its local evidence.' if rows else
-                             'Reconnect to read local trade evidence.' if not state.get('connected') else 'No tracked trade evidence is available for this connection.')
+            execution = state.get('execution') or {}
+            self._show_rows(sorted(execution.get('trades', []),
+                                   key=lambda row: row.get('event', {}).get('created_at', ''), reverse=True)[:50])
+            self.summary.set('Select a tracked trade to read its saved events.' if self.rows else
+                             'No saved records are loaded for this connection.')
+            if self.visible:
+                self.refresh()
+
+    def set_visible(self, visible):
+        if visible and not self.visible:
+            self.visible = True
+            self.refresh()
+        else:
+            self.visible = visible
+
+    def refresh(self):
+        self.revision += 1
+        ticket = (self.revision, self.epoch())
+        def loaded(rows):
+            if ticket != (self.revision, self.epoch()):
+                return
+            self._show_rows(rows, previous=self.selected)
+            if self.selected is None:
+                self.summary.set('No saved trade records for this connection. A fresh profile starts empty.')
+            else:
+                self.load()
+        self.summary.set('Reading saved trade records. Failed reads appear in the status bar.')
+        self.send('recent_trade_records', callback=loaded)
+
+    def _show_rows(self, rows, previous=None):
         self.rows = rows
         labels = []
         for row in rows:
@@ -70,15 +94,11 @@ class DecisionPanel:
         else:
             self.choice.set('')
             self.selected = None
-        if previous is not None and previous != self.selected:
-            self.revision += 1
-            self.summary.set('Select a tracked trade, then read its local evidence.' if rows else 'No tracked trade evidence is available for this connection.')
 
     def select(self, *_):
         index = self.choice.current()
         self.selected = self.rows[index]['id'] if 0 <= index < len(self.rows) else None
-        self.revision += 1
-        self.summary.set('Read local evidence for the selected trade.')
+        self.load()
 
     def load(self):
         if self.selected is None:

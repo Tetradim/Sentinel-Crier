@@ -1,0 +1,108 @@
+from fastapi.testclient import TestClient
+
+from crier.webull_personal_gateway import create_app
+
+
+def test_connection_is_authenticated_pinned_and_read_only():
+    calls = []
+
+    def lookup():
+        calls.append(True)
+        return [{"account_id": "private-id", "account_class": "INDIVIDUAL_CASH"}]
+
+    with TestClient(create_app("gateway-token-" * 4, "private-id", lookup)) as client:
+        url = "/v1/connection?environment=sandbox"
+        assert client.get(url).status_code == 401
+        headers = {"Authorization": "Bearer " + "gateway-token-" * 4}
+        assert client.get("/v1/connection?environment=production", headers=headers).status_code == 400
+        assert client.post(url, headers=headers).status_code == 405
+        assert calls == []
+        result = client.get(url, headers=headers)
+        assert result.json() == {
+            "state": "connected", "environment": "sandbox", "account_class": "INDIVIDUAL_CASH"
+        }
+        assert result.headers["Cache-Control"] == "no-store"
+        assert calls == [True]
+
+
+def test_connection_refuses_missing_or_unavailable_account():
+    headers = {"Authorization": "Bearer " + "gateway-token-" * 4}
+    with TestClient(create_app("gateway-token-" * 4, "wrong-id", lambda: [])) as client:
+        assert client.get("/v1/connection?environment=sandbox", headers=headers).status_code == 503
+
+
+def test_order_recovery_never_reposts_after_transport_failure(tmp_path):
+    from crier.webull_paper_orders import PaperOrders
+
+    class Broker:
+        attempts = 0
+
+        def submit(self, order):
+            self.attempts += 1
+            raise TimeoutError()
+
+        def lookup(self, order):
+            return dict(client_order_id=order.client_order_id, broker_order_id="broker-1",
+                        status="filled", filled_quantity=1, average_fill_price="0.10")
+
+    broker = Broker()
+    path = tmp_path / "orders.db"
+    def create():
+        return create_app("gateway-token-" * 4, "private-id", lambda: [],
+                          orders=PaperOrders(path, "private-id", broker),
+                          verify_owner=lambda header: header == "Bearer owner-session")
+
+    order = dict(client_order_id="1" * 32, account_id="private-id", environment="sandbox",
+                 asset="option", symbol="SPY261218C00700000", quantity=1, limit_price="0.10", side="buy")
+    headers = {"Authorization": "Bearer owner-session"}
+    with TestClient(create()) as client:
+        assert client.post("/v1/orders", json=order, headers={"Authorization": "Bearer " + "gateway-token-" * 4}).status_code == 401
+        assert client.post("/v1/orders", json=order, headers=headers).json()["status"] == "unknown"
+    with TestClient(create()) as client:
+        receipt = client.post("/v1/orders", json=order, headers=headers)
+        assert receipt.json()["status"] == "filled"
+        assert broker.attempts == 1
+        assert client.post("/v1/orders", json={**order, "quantity": 2}, headers=headers).status_code == 409
+
+
+def test_cancel_and_close_reservation(tmp_path):
+    from crier.webull_paper_orders import PaperOrder, PaperOrders, OrderRefused, receipt_for
+    import pytest
+
+    class Broker:
+        cancellations = 0
+        status = {}
+
+        def submit(self, order):
+            self.status[order.client_order_id] = "accepted"
+            return order.client_order_id[-4:]
+
+        def lookup(self, order):
+            state = self.status[order.client_order_id]
+            return receipt_for(order, state, order.client_order_id[-4:], order.quantity if state == "filled" else 0)
+
+        def position(self, symbol):
+            return 1
+
+        def cancel(self, order):
+            self.cancellations += 1
+            self.status[order.client_order_id] = "canceled"
+
+    broker = Broker()
+    orders = PaperOrders(tmp_path / "orders.db", "account", broker)
+    entry = PaperOrder(client_order_id="1"*32, account_id="account", environment="sandbox",
+                       asset="option", symbol="SPY261218C00700000", quantity=1, limit_price="0.10", side="buy")
+    close = entry.model_copy(update={"client_order_id":"2"*32, "side":"sell"})
+    with pytest.raises(OrderRefused):
+        orders.submit(close)
+    assert orders.submit(entry)["status"] == "accepted"
+    broker.status[entry.client_order_id] = "filled"
+    assert orders.lookup(entry.client_order_id)["status"] == "filled"
+    assert orders.submit(close)["status"] == "accepted"
+    second_close = close.model_copy(update={"client_order_id":"3"*32})
+    with pytest.raises(OrderRefused):
+        orders.submit(second_close)
+    assert orders.cancel(close.client_order_id)["status"] == "canceled"
+    assert orders.cancel(close.client_order_id)["status"] == "canceled"
+    assert broker.cancellations == 1
+    assert orders.submit(second_close)["status"] == "accepted"

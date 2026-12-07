@@ -7,9 +7,16 @@ struct CrierCommandCenter: View {
     @ObservedObject var model: AlpacaWorkspace
     @ObservedObject var routes: ConnectionRoutes
     @State private var routeError = ""
-    @State private var showAccountBank = false
+    @State private var workspaceSheet: WorkspaceSheet?
+    @State private var checkedFirstLaunchTutorial = false
+    @AppStorage("crierFeatureTutorialSeen") private var featureTutorialSeen = false
     @StateObject private var connections = ProviderConnections()
     @Environment(\.scenePhase) private var scenePhase
+    private enum WorkspaceSheet: String, Identifiable {
+        case accountBank, featureTutorial
+        var id: String { rawValue }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             workspaceHeader
@@ -40,7 +47,7 @@ struct CrierCommandCenter: View {
             }
             if !model.legacyRoute { Text("Alpaca API-key route · OAuth, Webull and Discord delivery remain on the original connection.").font(.caption).padding(.horizontal) }
             TabView {
-                CrierAccountHome()
+                CrierAccountHome { presentSheet(.featureTutorial) }
                     .tabItem { Label("Home", systemImage: "building.columns") }
                 CrierMarketsView()
                     .tabItem { Label("Markets", systemImage: "chart.xyaxis.line") }
@@ -57,7 +64,20 @@ struct CrierCommandCenter: View {
         }
         .tint(CrierPalette.accent)
         .background(CrierPalette.canvas.ignoresSafeArea())
-        .sheet(isPresented: $showAccountBank) { AccountIDBankView(routes: routes) }
+        .sheet(item: $workspaceSheet) { sheet in
+            switch sheet {
+            case .accountBank:
+                AccountIDBankView(routes: routes)
+            case .featureTutorial:
+                FeatureTutorialView()
+                    .onAppear { featureTutorialSeen = true }
+            }
+        }
+        .onAppear {
+            guard !checkedFirstLaunchTutorial else { return }
+            checkedFirstLaunchTutorial = true
+            if !featureTutorialSeen { presentSheet(.featureTutorial) }
+        }
         .environmentObject(model)
         .environmentObject(connections)
         .onOpenURL { url in
@@ -85,6 +105,11 @@ struct CrierCommandCenter: View {
                 do { try await Task.sleep(nanoseconds: paired ? 2_000_000_000 : 15_000_000_000) } catch { return }
             }
         }
+    }
+
+    private func presentSheet(_ sheet: WorkspaceSheet) {
+        guard workspaceSheet == nil else { return }
+        workspaceSheet = sheet
     }
 
     private var workspaceHeader: some View {
@@ -125,7 +150,7 @@ struct CrierCommandCenter: View {
                 .accessibilityLabel("Add connection")
                 .disabled(connections.busy || routes.stopStatus == .draining)
 
-                Button { showAccountBank = true } label: {
+                Button { presentSheet(.accountBank) } label: {
                     controlIcon("number")
                 }
                 .accessibilityLabel("Account ID bank")

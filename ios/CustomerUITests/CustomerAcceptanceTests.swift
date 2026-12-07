@@ -1,6 +1,38 @@
 import XCTest
 
 final class CustomerAcceptanceTests: XCTestCase {
+    private func launchPastFeatureTutorial() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-crierFeatureTutorialSeen", "YES"]
+        app.launch()
+        return app
+    }
+
+    func testFeatureTutorialDismissesAndCanReopenFromAccountHelp() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-crierFeatureTutorialSeen", "NO"]
+        app.launch()
+        let tutorial = app.navigationBars["Feature tutorial"]
+        let done = tutorial.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Connect a paper account"].exists)
+        done.tap()
+        let help = app.buttons["crier.account.feature-tutorial"]
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        XCTAssertTrue(help.isHittable)
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(help.waitForExistence(timeout: 15))
+        XCTAssertTrue(help.isHittable)
+        XCTAssertFalse(tutorial.exists)
+        help.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(help.isHittable)
+    }
+
     private func capture(_ name: String, app: XCUIApplication) {
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
@@ -13,7 +45,7 @@ final class CustomerAcceptanceTests: XCTestCase {
     }
 
     func testCaptureDisconnectedWorkspace() {
-        let app = XCUIApplication(); app.launch()
+        let app = launchPastFeatureTutorial()
         XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Stop all"].isHittable)
         XCTAssertTrue(app.buttons["Add connection"].isHittable)
@@ -42,8 +74,7 @@ final class CustomerAcceptanceTests: XCTestCase {
     }
 
     func testStopAllReportsCompletionAndWorkingBrokerOrders() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchPastFeatureTutorial()
         let stop = app.buttons["Stop all"]
         XCTAssertTrue(stop.waitForExistence(timeout: 15))
         stop.tap()
@@ -52,8 +83,7 @@ final class CustomerAcceptanceTests: XCTestCase {
     }
 
     func testOptionalGuidesReturnHomeWithoutConnecting() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchPastFeatureTutorial()
         app.tabBars.buttons["Home"].tap()
         let open = app.buttons["open-practice-guide"]
         XCTAssertTrue(open.waitForExistence(timeout: 15))

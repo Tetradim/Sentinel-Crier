@@ -32,6 +32,7 @@ targets:
       - path: SentinelCrier/RecoveryEvidence.swift
       - path: SentinelCrier/GuidedSetup.swift
       - path: SentinelCrier/PracticeGuide.swift
+      - path: SentinelCrier/FeatureTutorialView.swift
       - path: ../crier/customer-practice.json
         buildPhase: resources
       - path: SentinelCrier/MirrorConnection.swift

@@ -4,11 +4,11 @@ Crier 0.5.3 translates existing local journal and trace records into short expla
 
 ## Open it
 
-- Windows: Home or Account → **What happened?**. Choose a tracked trade and click **Read local evidence**. **Detailed timeline** selects that trade in Health → Trade timeline, retaining the existing quantities, JSON/CSV exports and advanced evidence. No broker lookup is triggered by opening this panel; the read uses local diagnostics. Reconnect to access a selected account's journal through the existing session boundary.
+- Windows: Home or Account → **What happened?**. Crier opens the newest tracked trade's saved events for the selected connection. Use the trade picker to review an earlier trade, or **Refresh records** to read the journal again. **Detailed timeline** opens the selected trade in Health → Trade timeline, including quantities, JSON/CSV exports and advanced evidence. The saved journal is readable with the broker disconnected. A new profile starts with no trade records.
 - Android: **Diagnostics · timeline, premiums and latency**, then choose an event. The What happened explanation precedes the advanced timeline.
 - iOS: the recovery screen's **Paired execution diagnostics** links open a trade's recorded revisions. Each revision shows What happened before Advanced evidence.
 
-The display shows up to eight explanations by default, with an absolute twenty-message cap and adjacent repeats coalesced. Input chronology is retained. Windows presents up to fifty recent tracked trades in its picker and rejects late results after account, trade or action-epoch changes. It clears the result on route changes/disconnection. Reads are explicit; the panel does not automatically poll broker APIs.
+The display shows up to eight explanations by default, with an absolute twenty-message cap and adjacent repeats coalesced. Input chronology is retained. Windows presents up to fifty recent tracked trades in its picker, clears the displayed evidence when the connection changes, and rejects late results from the previous selection. Opening the panel and choosing a trade read the local journal without contacting the broker or relay.
 
 ## Meaning and limits
 

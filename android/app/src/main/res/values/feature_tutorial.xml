@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_tutorial_open">Feature tutorial</string>
+    <string name="feature_tutorial_title">Using Sentinel Crier</string>
+    <string name="feature_tutorial_done">Done</string>
+    <string name="feature_tutorial_message"><b>Connect a broker</b>\nStart with Alpaca Paper to practice with simulated funds. Verify your account and check that it says Paper or Live.\n\n<b>Trade and mirror</b>\nUse Trade / share to place orders and host a private connection. Receivers join by invitation, use separate Alpaca accounts, and review sizing before enabling Follow.\n\n<b>Fill alerts</b>\nAlerts sends confirmed fills to Discord after you set a destination, preview it, and enable delivery. Keep the Alerts screen open.\n\n<b>Pause and review</b>\nPause blocks new entries while tracked cancels and exits stay active. Check saved orders in Account under Connection health and recovery. The receiver service must be running to mirror. After an interruption, reconnect and reconcile. Orders already accepted stay with the broker.</string>
+</resources>

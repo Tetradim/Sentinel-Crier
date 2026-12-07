@@ -14,19 +14,22 @@ from .connection_client import default_origin
 from .lock import AlreadyRunningError, single_process
 from .desktop_setup import SetupProgress
 from .desktop_journeys import DesktopJourneys
-from .desktop_practice import PracticeWindow, readonly_traversal
+from .desktop_practice import FeatureTutorial, PracticeWindow, readonly_traversal
 
 
 class DesktopApp:
-    def __init__(self, root, worker, *, presence=None, startup=False, check_updates=True):
+    def __init__(self, root, worker, *, presence=None, startup=False, check_updates=True, tutorial_marker=None):
         self.root, self.worker = root, worker
         self.journeys = DesktopJourneys(self)
         self.practice_window = None
+        self.tutorial_window = None
+        self.tutorial_marker = tutorial_marker
         self.presence = presence
         self.pending = []
         self.connection_jobs = set()
         self.action_epoch = 0
         self.diagnostic_revision = 0
+        self.saved_diagnostic_trade = None
         self.poll = None
         self.connected = False
         self.provider_purpose = 'alerts'
@@ -49,7 +52,8 @@ class DesktopApp:
         from .desktop_mobile_shell import MobileShell, markets_view, scroll_content
         install_theme(root)
         self.mobile_shell=MobileShell(root,navigate=self.show_mobile_page,stop=self.stop_all_connections,
-                                     account=lambda:self.show_mobile_page('Account'),bank=self.account_bank,add=self.add_route)
+                                     account=lambda:self.show_mobile_page('Account'),bank=self.account_bank,
+                                     add=self.add_route,tutorial=self.open_tutorial)
         outer=self.mobile_shell.content
         if hasattr(worker, 'connections'):
             routes = self.mobile_shell.route_holder
@@ -133,6 +137,7 @@ class DesktopApp:
         root.report_callback_exception=self.report_callback_error
         self.tabs.bind('<<NotebookTabChanged>>',lambda event:self.sync_mobile_navigation())
         self.trading_navigation.bind('<<NotebookTabChanged>>',lambda event:self.sync_mobile_navigation())
+        self.health_sections.bind('<<NotebookTabChanged>>',lambda event:self.sync_mobile_navigation())
         self.show_mobile_page('Home')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<F1>',lambda event:self.open_practice())
@@ -146,6 +151,8 @@ class DesktopApp:
         root.after(250, self.provider_inbox)
         if check_updates and self.updater is not None:
             root.after(750,self.check_startup_updates)
+        if self.tutorial_marker is not None and not self.tutorial_marker.is_file():
+            root.bind('<Map>', self.show_first_tutorial, add='+')
 
     def refresh_routes(self):
         self.route_rows = self.worker.connections.routes()
@@ -161,6 +168,7 @@ class DesktopApp:
         self.home_overview.render({})
         self.decision_panel.render_state({})
         self.diagnostic_revision += 1
+        self.saved_diagnostic_trade = None
         self.clear_diagnostic_view('Select a tracked trade on the current connection to read its local timeline.')
         stop=getattr(self,'stop_job',None)
         self.connection_jobs = {stop} if stop is not None and not stop.done() else set()
@@ -233,10 +241,16 @@ class DesktopApp:
         return self.journeys._start(frame)
 
     def show_mobile_page(self,name):
-        return self.journeys.show_mobile_page(name)
+        self.journeys.show_mobile_page(name)
+        self.sync_decision_visibility()
 
     def sync_mobile_navigation(self):
-        return self.journeys.sync_mobile_navigation()
+        self.journeys.sync_mobile_navigation()
+        self.sync_decision_visibility()
+
+    def sync_decision_visibility(self):
+        self.decision_panel.set_visible(self.tabs.select()==str(self.health_tab)
+                                        and self.health_sections.select()==str(self.decision_tab))
 
     def build_account_hub(self,copy_tab,pricing,customer):
         return self.journeys.build_account_hub(copy_tab, pricing, customer)
@@ -288,6 +302,27 @@ class DesktopApp:
         ttk.Button(frame,text='Export support bundle…',command=self.save_support_bundle).pack(anchor='w',pady=5)
         ttk.Button(frame,text='Open support page',command=lambda:webbrowser.open(details['url'])).pack(anchor='w',pady=5)
         ttk.Button(frame,text='Close',command=window.destroy).pack(anchor='e',pady=8)
+
+    def show_first_tutorial(self, event):
+        if event.widget is self.root and self.tutorial_window is None:
+            self.open_tutorial()
+
+    def open_tutorial(self):
+        if self.closing:
+            return
+        if self.tutorial_window is not None and self.tutorial_window.window.winfo_exists():
+            self.tutorial_window.window.deiconify()
+            self.tutorial_window.window.lift()
+            self.tutorial_window.dismiss.focus_set()
+            return
+        self.tutorial_window = FeatureTutorial(self.root, self.mark_tutorial_seen)
+
+    def mark_tutorial_seen(self):
+        if self.tutorial_marker is not None:
+            try:
+                self.tutorial_marker.touch()
+            except OSError:
+                self.notice.set('Could not save the tutorial preference.')
 
     def open_practice(self):
         try:
@@ -805,18 +840,18 @@ class DesktopApp:
     def open_decision_timeline(self, trade_id):
         if self.trades.exists(trade_id):
             self.trades.selection_set(trade_id)
-            self.tabs.select(self.health_tab)
-            self.health_sections.select(self.timeline_tab)
-            self.load_diagnostics()
-        else:
-            self.notice.set('Select a tracked trade on the current connection first.')
+        self.saved_diagnostic_trade = trade_id
+        self.tabs.select(self.health_tab)
+        self.health_sections.select(self.timeline_tab)
+        self.load_diagnostics()
 
     def selected_diagnostic_trade(self):
         selected = self.trades.selection()
-        if not selected:
-            self.notice.set('Select a tracked trade in Positions first.')
-            return None
-        return selected[0]
+        if selected:
+            return selected[0]
+        if self.saved_diagnostic_trade is None:
+            self.notice.set('Select a tracked trade in What happened? or Positions first.')
+        return self.saved_diagnostic_trade
 
     def load_diagnostics(self):
         trade_id = self.selected_diagnostic_trade()
@@ -825,7 +860,7 @@ class DesktopApp:
             ticket=(self.action_epoch,self.diagnostic_revision,trade_id)
             self.clear_diagnostic_view('Reading local evidence. Failed reads are reported in the status bar.')
             def loaded(report):
-                if ticket!=(self.action_epoch,self.diagnostic_revision,trade_id) or self.trades.selection()!=(trade_id,):
+                if ticket!=(self.action_epoch,self.diagnostic_revision,trade_id) or self.selected_diagnostic_trade()!=trade_id:
                     return
                 if not isinstance(report,dict) or report.get('trade_id')!=trade_id:
                     self.clear_diagnostic_view('Matching evidence is unavailable for the current connection.')
@@ -1355,7 +1390,8 @@ def main():
             root = tk.Tk()
             worker = DesktopWorker(folder)
             from .desktop_presence import Presence
-            DesktopApp(root, worker, presence=Presence(folder), startup=args.startup)
+            DesktopApp(root, worker, presence=Presence(folder), startup=args.startup,
+                       tutorial_marker=folder/'feature-tutorial-seen')
             try:
                 root.mainloop()
             except Exception as exc:

@@ -17,6 +17,54 @@ def readonly_traversal(widget):
         widget.bind('<ISO_Left_Tab>',lambda event:move(event,True))
 
 
+class FeatureTutorial:
+    sections = (
+        ('Connect a broker', 'Open Account and verify your brokerage connection. Start with a paper account to practice.'),
+        ('Trade and mirror', 'Use Trade to review and submit an order. A Host can invite a Receiver to follow trade instructions using its own broker account. Review and enable the receiver before expecting it to trade.'),
+        ('Send fill alerts', 'Use Alerts setup to send broker fill notifications to Discord. Fill alerts are separate from mirrored orders.'),
+        ('Check orders and recover', 'Open Positions, Orders, or What happened? to see broker and local status. If the host sleeps or closes before sending an exit, the receiver can still have an open position. Check open positions and working orders at the broker.'),
+        ('Pause or stop', 'Pause entries to block new buys. Stop all shuts down Crier routes. Orders already accepted by the broker can remain working.'),
+    )
+
+    def __init__(self, parent, on_dismiss):
+        self.window = window = tk.Toplevel(parent)
+        window.title('Crier feature tutorial')
+        window.transient(parent)
+        window.geometry('620x520')
+        window.minsize(440, 320)
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text='Get to know Crier', style='Title.TLabel').pack(anchor='w')
+        ttk.Label(frame, text='Connect an account, trade or share instructions, and track what happened.',
+                  style='Muted.TLabel', wraplength=400).pack(anchor='w', pady=(4, 14))
+
+        area = ttk.Frame(frame)
+        area.pack(fill='both', expand=True)
+        body = tk.Text(area, wrap='word', padx=12, pady=10, font=('Segoe UI', 10))
+        scroll = ttk.Scrollbar(area, orient='vertical', command=body.yview)
+        body.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        body.pack(side='left', fill='both', expand=True)
+        body.tag_configure('heading', font=('Segoe UI', 11, 'bold'))
+        for index, (heading, detail) in enumerate(self.sections):
+            if index:
+                body.insert('end', '\n\n')
+            body.insert('end', heading + '\n', 'heading')
+            body.insert('end', detail)
+        body.configure(state='disabled')
+        readonly_traversal(body)
+
+        def dismiss():
+            on_dismiss()
+            window.destroy()
+
+        self.dismiss = ttk.Button(frame, text='Done', style='Accent.TButton', command=dismiss)
+        self.dismiss.pack(anchor='e', pady=(12, 0))
+        window.protocol('WM_DELETE_WINDOW', dismiss)
+        window.bind('<Escape>', lambda event: dismiss())
+        self.dismiss.focus_set()
+
+
 class PracticeWindow:
     def __init__(self,parent):
         self.guide=load_guide()

@@ -20,6 +20,28 @@ def test_desktop_diagnostics_include_transport_and_export(tmp_path):
         await session.disconnect()
     asyncio.run(run())
 
+def test_recent_trade_records_survive_disconnection_and_restart(tmp_path):
+    async def run():
+        pair = dict(PAIR, role='host')
+        session = DesktopSession(tmp_path, account_lookup=account, broker_factory=Broker, start_workers=False)
+        await session.connect(json.dumps(pair), 'key', 'secret')
+        session.settings({'enabled':True})
+        trade = session.device.command('enter', symbol='SPY', asset='stock', quantity=1, limit_price='10')
+        await session.disconnect()
+        def unavailable(*args, **kwargs):
+            pytest.fail('Reading saved records must not contact the broker')
+        restarted = DesktopSession(tmp_path, account_lookup=unavailable, broker_factory=unavailable, start_workers=False)
+        records = await restarted.recent_trade_records()
+        assert [row['id'] for row in records] == [trade.trade_id]
+        assert records[0]['event']['symbol'] == 'SPY'
+        report = await restarted.diagnostics(trade.trade_id)
+        assert any(row['stage'] == 'sender_instruction_journaled' for row in report['timeline'])
+        assert json.loads(await restarted.export_diagnostics(trade.trade_id)) == report
+        with pytest.raises(ValueError, match='No saved records'):
+            await restarted.diagnostics('another-route-trade')
+        assert await DesktopSession(tmp_path / 'other').recent_trade_records() == []
+    asyncio.run(run())
+
 class Broker:
     def __init__(self, environment, key, secret, account):
         self.environment = environment

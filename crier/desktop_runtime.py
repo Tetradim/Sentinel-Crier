@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 from concurrent.futures import Future
+from contextlib import closing
 import json
 import hashlib
 import os
@@ -22,6 +23,7 @@ from .store import Store
 from .discord_settings import DiscordPublisher
 from .component_health import ComponentHealth
 from .error_log import ErrorLog, emit_error, emit_event
+from .trade_diagnostics import trade_report, export_trade_csv, export_trade_json
 
 
 def data_directory():
@@ -420,9 +422,68 @@ class DesktopSession:
                     technical_logging=self.error_log.status() if self.error_log else None,
                     recovery=recovery)
 
+    def _saved_trade_journal(self):
+        if not self.credentials.exists():
+            return None
+        saved = json.loads(load_secret(self.credentials))
+        pair = saved['pair']
+        fingerprint = hashlib.sha256(json.dumps(pair, sort_keys=True).encode()).hexdigest()
+        folder = self.folder / 'journal'
+        path = folder / f'intent-{fingerprint}.sqlite3'
+        if not path.is_file():
+            return None
+        if path.resolve() != self.folder.resolve() / 'journal' / path.name:
+            raise ValueError('The saved trade journal is outside its connection folder.')
+        db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)
+        try:
+            db.row_factory = sqlite3.Row
+            pin = db.execute('SELECT environment, account FROM intent_pin WHERE id=1').fetchone()
+            if pin is not None and tuple(pin) != (pair['environment'], saved['account']):
+                raise ValueError('The saved trade journal belongs to a different account.')
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    async def recent_trade_records(self):
+        def read():
+            journal = self._saved_trade_journal()
+            if journal is None:
+                return []
+            with closing(journal):
+                rows = journal.execute(
+                    "SELECT id, data FROM intent_trades ORDER BY json_extract(data, '$.created_at') DESC, id LIMIT 50"
+                ).fetchall()
+                return [{'id': row['id'], 'event': json.loads(row['data'])} for row in rows]
+        return await asyncio.to_thread(read)
+
+    def _saved_trade_report(self, trade_id, side):
+        journal = self._saved_trade_journal()
+        if journal is None:
+            raise ValueError('No saved records for this trade on this connection.')
+        with closing(journal):
+            if not journal.execute('SELECT 1 FROM intent_trades WHERE id=?', (trade_id,)).fetchone():
+                raise ValueError('No saved records for this trade on this connection.')
+            traces = [dict(row) for row in journal.execute(
+                'SELECT timestamp, monotonic_ns, trade_id, event_id, stage, details FROM intent_trace WHERE trade_id=? ORDER BY id',
+                (trade_id,))]
+        path = self.folder / 'journal' / 'intent-device.sqlite3'
+        if path.is_file() and path.resolve() == self.folder.resolve() / 'journal' / path.name:
+            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                db.row_factory = sqlite3.Row
+                traces[:0] = [dict(row) for row in db.execute(
+                    'SELECT timestamp, monotonic_ns, trade_id, stage, details FROM device_trace WHERE trade_id=? ORDER BY id',
+                    (trade_id,))]
+        for entry in traces:
+            entry['details'] = json.loads(entry['details'])
+            entry.setdefault('event_id', entry['details'].get('event_id'))
+        return trade_report(traces, side)
+
     async def diagnostics(self, trade_id, side='buy'):
         if not self.device or self.closing or self.auth_closing:
-            raise ValueError('Connect first.')
+            if not self.credentials.exists():
+                raise ValueError('Connect first to establish a trade journal for this connection.')
+            return await asyncio.to_thread(self._saved_trade_report, trade_id, side)
         return await asyncio.to_thread(self.device.trade_report, trade_id, side)
 
     async def connection_test(self):
@@ -445,9 +506,14 @@ class DesktopSession:
                 raise
 
     async def export_diagnostics(self, trade_id, format='json', side='buy'):
-        if not self.device or self.closing or self.auth_closing:
-            raise ValueError('Connect first.')
-        return await asyncio.to_thread(self.device.export_trade, trade_id, format, side)
+        report = await self.diagnostics(trade_id, side)
+        if not report['timeline']:
+            raise ValueError('Unknown trade or no recorded diagnostic events')
+        if format == 'json':
+            return export_trade_json(report)
+        if format == 'csv':
+            return export_trade_csv(report)
+        raise ValueError('Unsupported diagnostics export format')
 
     async def support_bundle(self,path):
         if not self.error_log: raise ValueError('Technical logging is unavailable in this session.')

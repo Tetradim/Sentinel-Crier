@@ -48,7 +48,7 @@ def test_unavailable_and_mismatched_evidence_clear_previous_result(desktop_tk_ro
         view.render_state(dict(connected=False))
         view.load()
         assert len(calls)==1
-        assert 'reconnect' in view.summary.get().lower()
+        assert 'saved' in view.summary.get().lower()
         assert view.choice.get()==''
     finally:window.destroy()
 
@@ -77,9 +77,16 @@ def test_home_and_account_offer_readonly_decision_navigation(desktop_tk_root):
         home.invoke()
         assert app.tabs.select()==str(app.health_tab)
         assert app.health_sections.select()==str(app.decision_tab)
-        assert worker.calls==[]
+        assert [call[0] for call in worker.calls]==['recent_trade_records']
+        app.pending[-1][1](state()['execution']['trades'])
+        assert app.decision_panel.selected=='alice'
+        assert worker.calls[-1][:2]==('diagnostics',('alice',))
+        app.decision_panel.open_details()
+        assert app.health_sections.select()==str(app.timeline_tab)
+        assert worker.calls[-1][:2]==('diagnostics',('alice','buy'))
         app.reset_route_view()
         assert app.decision_panel.selected is None
+        assert app.saved_diagnostic_trade is None
     finally:window.destroy()
 
 

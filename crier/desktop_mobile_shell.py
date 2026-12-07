@@ -4,7 +4,7 @@ from tkinter import ttk
 
 
 class MobileShell:
-    def __init__(self, root, *, navigate, stop, account, bank, add):
+    def __init__(self, root, *, navigate, stop, account, bank, add, tutorial):
         outer=ttk.Frame(root,padding=(18,12,18,10));outer.pack(fill='both',expand=True)
         header=ttk.Frame(outer);header.pack(fill='x',pady=(0,12))
         identity=ttk.Frame(header);identity.pack(side='left',fill='x',expand=True)
@@ -18,6 +18,8 @@ class MobileShell:
         self.stop.pack(side='right',padx=(5,0))
         for title,callback,width in [('Account',account,7),('ID bank',bank,6),('Add',add,4)]:
             ttk.Button(tools,text=title,command=callback,style='Tertiary.TButton',width=width).pack(side='right',padx=3)
+        self.tutorial = ttk.Button(tools, text='Tutorial', command=tutorial, style='Tertiary.TButton')
+        self.tutorial.pack(side='right', padx=3)
         self.route_holder=ttk.Frame(tools);self.route_holder.pack(side='left',fill='x',expand=True)
         nav=ttk.Frame(outer);nav.pack(side='bottom',fill='x',pady=(10,0))
         self.navigation={}

@@ -2,6 +2,8 @@
 
 Standalone Kotlin Android app (Android 8/API 26 or later). Choose Alerts, Trade / share, or Follow. Alerts reads Alpaca fill activities and publishes to Discord without a connection service, channel or order engine. Trade / Follow sends Alpaca orders on the phone and uses the HTTPS intent relay; those journeys require the relay to remain reachable. A PC execution process is not needed.
 
+**Webull PaperTrade connection check** is under Account. It verifies the selected Webull account through an owner-run HTTPS gateway. It uses a Crier gateway token and displays the sandbox account class. Android trade entry and follower execution use Alpaca. See [owner-run gateway setup](../docs/webull-iphone-host.md#personal-webull-papertrade-gateway).
+
 ## Build and verification
 
 Use JDK 17, Android SDK 35, and Gradle 8.11.1:

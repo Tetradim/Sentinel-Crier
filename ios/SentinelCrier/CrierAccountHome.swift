@@ -4,6 +4,7 @@ import SwiftUI
 struct CrierAccountHome: View {
     @EnvironmentObject var model: AlpacaWorkspace
     @AppStorage(TradingPreferences.hideBalancesKey) private var hideBalances = false
+    let onFeatureTutorial: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,13 @@ struct CrierAccountHome: View {
             .background(CrierPalette.canvas)
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Help", action: onFeatureTutorial)
+                        .accessibilityHint("Opens the feature tutorial")
+                        .accessibilityIdentifier("crier.account.feature-tutorial")
+                }
+            }
             .refreshable { await model.refresh() }
         }
     }

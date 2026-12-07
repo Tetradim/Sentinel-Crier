@@ -14,8 +14,10 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.platform.app.InstrumentationRegistry
 import org.hamcrest.CoreMatchers.containsString
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +25,35 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CustomerAcceptanceTest {
  @get:Rule val notifications:GrantPermissionRule=GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
+ @Before fun dismissFirstRunTutorialForExistingJourneys() {
+  setFeatureTutorialSeen(true)
+ }
+ @Test fun featureTutorialOpensOnceAndCanBeReopenedFromAccount() {
+  val context=InstrumentationRegistry.getInstrumentation().targetContext
+  val title=context.getString(R.string.feature_tutorial_title)
+  val close=context.getString(R.string.feature_tutorial_done)
+  setFeatureTutorialSeen(false)
+  ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+   var originalPurpose=""
+   var originalEnabled=false
+   scenario.onActivity {
+    originalPurpose=it.getSharedPreferences("journey",0).getString("purpose","") ?: ""
+    originalEnabled=it.getSharedPreferences("controls",0).getBoolean("enabled",false)
+   }
+   onView(withText(title)).inRoot(isDialog()).check(matches(isDisplayed()))
+   onView(withText(close)).inRoot(isDialog()).perform(click())
+   scenario.recreate()
+   onView(withText("Account")).perform(click())
+   onView(withText(R.string.feature_tutorial_open)).perform(scrollTo(),click())
+   onView(withText(title)).inRoot(isDialog()).check(matches(isDisplayed()))
+   onView(withText(close)).inRoot(isDialog()).perform(click())
+   scenario.onActivity {
+    assertEquals(originalPurpose,it.getSharedPreferences("journey",0).getString("purpose",""))
+    assertEquals(originalEnabled,it.getSharedPreferences("controls",0).getBoolean("enabled",false))
+    assertFalse(SyncService.active)
+   }
+  }
+ }
  @Test fun optionalGuidesDoNotChoosePurposeOrStartWorkers() {
   ActivityScenario.launch(MainActivity::class.java).use { scenario ->
    var original=""

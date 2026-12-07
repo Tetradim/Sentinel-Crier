@@ -35,6 +35,7 @@ class MainActivity:Activity(),RouteOwner {
   retireRoute={ lifecycleRevision++; foreground=false },
   saveRoute={ getSharedPreferences("route-selection",MODE_PRIVATE).edit().putString("id",it).commit(); Unit },
   recreate={ recreate() })
+ private var launchPromptsStarted=false
  private var alertsPolling=false
  private val alertsTick=object:Runnable { override fun run() { val g=guided; if(g?.isEnabled()==true && !alertsPolling) { alertsPolling=true; background { try { g.tick(); g.evidence } finally { runOnUiThread { alertsPolling=false } } } }; alertsTimer.postDelayed(this,10000) } }
  private lateinit var shell:BrokerageShell
@@ -65,7 +66,6 @@ class MainActivity:Activity(),RouteOwner {
  private fun background(action:()->String) { val lifecycle=lifecycleRevision; val setupRevision=guided?.revision(); io.submit { if(isDestroyed || routeId!=(getSharedPreferences("route-selection",MODE_PRIVATE).getString("id",null) ?: routeId) || (guided!=null && (!foreground || lifecycle!=lifecycleRevision || setupRevision!=guided?.revision()))) { runOnUiThread { alertsPolling=false }; return@submit }; val message=try { action() } catch(e:Exception) { e.message ?: "Operation failed" }; runOnUiThread { status.text=message } } }
  override fun onCreate(state:Bundle?) {
   super.onCreate(state); journal=Journal(this)
-  if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)
   shell=BrokerageShell(this,Vault(this).read(),
    onTrade={ if(journey !in setOf("trade","follow")) chooseJourney("trade") },
    onAlerts={ chooseJourney("alerts") },onHealth={ showHealth() },
@@ -78,6 +78,7 @@ class MainActivity:Activity(),RouteOwner {
   panel.addView(TextView(this).apply { text="Crier · native intent mirroring"; textSize=24f })
   panel.addView(TextView(this).apply { text="Keep Crier running for mirroring. Android can suspend or stop background syncing; reopen to reconcile and resume. A running worker does not establish current broker or connection health." })
   status=TextView(this).apply { text="${if(Vault(this@MainActivity).read().has("account")) "Saved setup; reconnect and reconcile before new work. Current connection health is not verified here." else "Connection not ready. Choose Host or Receive, then save and verify your account."}\n${journal.meta("status").ifBlank { "Paused until enabled. Use paper credentials for testing." }}"; panel.addView(this) }
+  button(getString(R.string.feature_tutorial_open)) { FeatureTutorial.show(this) }
   button("Stop all connections") { SyncService.stopRequests(); status.text="Stopping all connections; wait for workers to drain. Existing broker orders remain active." }
   button("Select connection / account") {
    val profiles=Vault(this).profiles()
@@ -322,6 +323,16 @@ class MainActivity:Activity(),RouteOwner {
   if(config.has("discordOAuthOwner") || config.has("discordOAuthService")) require(OAuthProvenance.matches(config,c.owner(),c.base,"discordOAuth")) { "Destination belongs to another customer service" }
  }
  private fun customerSetup() {
+  advanced("Webull PaperTrade · connection check") {
+   val gateway=field("Owner-run Webull gateway HTTPS URL")
+   val token=field("Crier gateway access token","",true)
+   button("Verify Webull PaperTrade account") {
+    val address=gateway.text.toString().trim()
+    val access=token.text.toString().trim()
+    token.setText("")
+    background { WebullPaperConnection.verify(address,access) }
+   }
+  }
   advanced("Customer sign in · provider connections") {
    panel.addView(TextView(this).apply { text="Availability is verified before sign in. Use your Crier customer email and password. Provider consent opens in your browser, which must sign in as the same customer. Brokerage passwords are never requested." })
    val email=field("Crier customer email")
@@ -453,6 +464,17 @@ Monitoring runs only while this screen is foreground. Leaving pauses monitoring 
   button("Discard queued Discord messages before changing destination") { require(!SyncService.active(this)) { "Stop workers first" }; android.app.AlertDialog.Builder(this).setTitle("Discard undelivered messages?").setMessage("Messages will not be retried. Execution journals and message evidence remain retained.").setPositiveButton("Discard") { _,_ -> journal.discardAlerts(); status.text="Queued messages discarded; destination can now be changed" }.setNegativeButton("Cancel",null).show() }
   val observation=field("Manual observation text (explicitly unverified)")
   button("Publish manual observation") { val text=observation.text.toString().trim(); require(text.isNotBlank() && text.length<=500); journal.enqueueAlert("manual:${java.util.UUID.randomUUID()}",Discord.record("manual",JSONObject().put("symbol",text).put("action","observation"))); status.text="Manual observation queued; never labelled as a broker fill" }
+ }
+ override fun onPostResume() {
+  super.onPostResume()
+  if(launchPromptsStarted) return
+  launchPromptsStarted=true
+  if(!FeatureTutorial.showOnFirstLaunch(this,::requestNotificationPermission)) requestNotificationPermission()
+ }
+ private fun requestNotificationPermission() {
+  if(!isFinishing && !isDestroyed && android.os.Build.VERSION.SDK_INT>=33 &&
+   checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)
  }
  override fun onPause() { foreground=false; lifecycleRevision++; alertsPolling=false; guided?.stop(); guided?.let { status.text=it.evidence }; alertsTimer.removeCallbacks(alertsTick); if(::journal.isInitialized) journal.setMeta("visibility","App in background; Android may suspend or stop syncing"); super.onPause() }
  override fun onResume() { super.onResume(); foreground=true; dispatchOAuthReturn(); if(::journal.isInitialized) journal.setMeta("visibility","App foreground · explicit reconnect required after restart"); if(guided!=null) { status.text=guided!!.evidence; alertsTimer.removeCallbacks(alertsTick); alertsTimer.postDelayed(alertsTick,10000) } }

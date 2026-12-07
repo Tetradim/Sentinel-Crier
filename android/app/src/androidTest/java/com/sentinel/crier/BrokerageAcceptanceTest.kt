@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +24,9 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class BrokerageAcceptanceTest {
  @get:Rule val notifications=GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
+ @Before fun dismissFirstRunTutorialForExistingJourneys() {
+  setFeatureTutorialSeen(true)
+ }
  @Test fun nativeDisconnectedNavigationAndScreenshotsNeverStartWorkers() {
   ActivityScenario.launch(MainActivity::class.java).use { scenario ->
    onView(withText("Home")).perform(click()); scenario.onActivity { assertSafeNavigation(it) }; capture("android-home-disconnected")

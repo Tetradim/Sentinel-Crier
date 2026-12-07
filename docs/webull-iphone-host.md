@@ -10,6 +10,23 @@ The candidate native Webull Host screen has its own recovery journal and Keychai
 
 The gateway implementation is in `supabase/webull-host/`; its integration notes identify the exact provider boundary. [Existing Connect authorization components](webull-server-operations.md) now back the composed authorization runtime, not a deployed customer trading service. [Webull's official Connect overview](https://developer.webull.com/apis/docs/connect-api/about-connect-api/) requires approved application details and sandbox testing. Its [OAuth guide](https://developer.webull.com/apis/docs/connect-api/authentication/) keeps application secrets server-side. Connect resource paths must not be inferred from personal Trading API examples.
 
+## Personal Webull PaperTrade gateway
+
+Run the read-only gateway on the account owner's Windows machine or server. Install the project's Python runtime and Webull SDK, then start `python -m crier.webull_personal_gateway` from the repository. Supply `WEBULL_APP_KEY`, `WEBULL_APP_SECRET`, `WEBULL_ACCOUNT_ID` (the API account ID), and `CRIER_WEBULL_GATEWAY_TOKEN` (a random token of at least 32 ASCII characters) in that process's environment. Use a private `CRIER_WEBULL_TOKEN_DIR` for any SDK token cache. The service listens on loopback port 8766. Route its endpoint via a trusted HTTPS reverse proxy reachable from the phone. Enter only the gateway address and the Crier gateway token under Android Account → Webull PaperTrade. The verification endpoint returns the account class.
+
+For the iPhone order path, install Webull SDK 3.1.2 in the gateway's Python environment. Set these additional environment variables together to enable PaperTrade order endpoints:
+
+| Variable | Value |
+| --- | --- |
+| `CRIER_WEBULL_SUPABASE_PROJECT` | Project reference for the iPhone's Crier sign-in |
+| `CRIER_WEBULL_SUPABASE_PUBLISHABLE_KEY` | That project's publishable Auth API key |
+| `CRIER_WEBULL_OWNER_ID` | The approved Crier owner's Supabase Auth user UUID |
+| `CRIER_WEBULL_ORDER_DB` | Absolute path for the durable local SQLite order journal |
+
+The phone's existing Crier session authorizes capabilities, account lookup, positions, submit, order lookup, and cancellation. The Android connection-check token remains limited to the read-only connection endpoint. Crier submits DAY limit orders for the configured stocks and standard single-leg options. Unknown submissions reconcile by client order ID, and cancel acknowledgment is checked against order detail.
+
+Connect Windows and the iPhone to the same private network and put a trusted HTTPS proxy in front of loopback port 8766. Enter that HTTPS URL under **Webull Host**, sign in through **Provider connections**, and select **Webull sandbox**. Pair the iPhone with a separate Alpaca Paper receiver. Verify the entry and exit on both broker accounts before handing over the route. Preserve the gateway order journal across restarts.
+
 ## Candidate customer flow after service activation
 
 1. Install a signed Crier build on the iPhone. Apple enrollment/signing is still deferred.
