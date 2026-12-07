@@ -15,6 +15,7 @@ struct WebullHostView: View {
     @State private var price = ""
     @State private var acknowledged = false
     @State private var confirmation: Confirmation?
+    @State private var confirmingOrder = false
     private struct Confirmation: Identifiable {
         var id = UUID(); var action: String; var trade: String?; var quantity: Int; var price: String
         var symbol: String; var asset: String; var environment: String
@@ -104,7 +105,7 @@ struct WebullHostView: View {
             }
             Section("Status") { Text(host.message).font(.footnote).textSelection(.enabled) }
         }
-        .disabled(host.busy)
+        .disabled(host.busy || confirmingOrder)
         .navigationTitle("Webull host")
         .onChange(of: environment) { _ in acknowledged = false; host.clearConnection() }
         .onChange(of: service) { _ in acknowledged = false; host.clearConnection() }
@@ -114,7 +115,9 @@ struct WebullHostView: View {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await host.publish()
-                await host.reconcile(customer: connections.customer, automatic: true)
+                if confirmation == nil && !confirmingOrder {
+                    await host.reconcile(customer: connections.customer, automatic: true)
+                }
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
             }
         }
@@ -129,7 +132,9 @@ struct WebullHostView: View {
         confirmation = Confirmation(action: action, trade: trade.id, quantity: action == "cancel" ? trade.desired.quantity : Int(quantity) ?? 0, price: action == "cancel" ? trade.desired.limit_price : price, symbol: trade.symbol, asset: trade.asset, environment: trade.environment)
     }
     private func execute(_ value: Confirmation) {
+        confirmingOrder = true
         Task {
+            defer { confirmingOrder = false }
             switch value.action {
             case "enter": await host.confirm(symbol: value.symbol, asset: value.asset, quantity: value.quantity, price: value.price, environment: value.environment, acknowledged: acknowledged, customer: connections.customer)
             case "cancel": if let id = value.trade { await host.cancel(id, customer: connections.customer) }
