@@ -137,7 +137,7 @@ struct IntentSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
+        Group {
             NavigationLink("Copy dashboard") { CopyDashboardView(controller: controller) }
             if model.purpose == .follow || controller.state.pairingRole == "follower" {
                 let review = IntentFollowerReview(accountID: model.account?.id,
@@ -253,6 +253,8 @@ struct IntentTradeRow: View {
                 Button("Exit owned holdings", role: .destructive) { send("exit") }
             }
             Text(message).font(.caption)
-        }.onAppear { quantity = event.quantity; price = event.limit_price }
+        }
+        .buttonStyle(.borderless)
+        .onAppear { quantity = event.quantity; price = event.limit_price }
     }
 }
