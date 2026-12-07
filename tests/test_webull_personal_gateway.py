@@ -106,3 +106,30 @@ def test_cancel_and_close_reservation(tmp_path):
     assert orders.cancel(close.client_order_id)["status"] == "canceled"
     assert broker.cancellations == 1
     assert orders.submit(second_close)["status"] == "accepted"
+
+def test_option_position_reads_quantity_from_webull_single_position():
+    from types import SimpleNamespace
+
+    import httpx
+
+    from crier.webull_paper_orders import WebullPaperBroker
+
+    leg = {
+        "symbol": "SPY", "option_expire_date": "2026-12-07", "option_type": "CALL",
+        "option_exercise_price": "733", "option_contract_multiplier": "100",
+    }
+    positions = [
+        {"symbol": "SPY", "option_strategy": "SINGLE", "quantity": "1", "legs": [leg]},
+        {"symbol": "SPY", "option_strategy": "SINGLE", "quantity": "3",
+         "legs": [{**leg, "option_exercise_price": "732"}]},
+        {"symbol": "SPY", "option_strategy": "VERTICAL", "quantity": "2",
+         "legs": [leg, {**leg, "option_exercise_price": "734"}]},
+    ]
+    account = SimpleNamespace(get_account_position=lambda _: httpx.Response(
+        200, json=positions, request=httpx.Request("GET", "https://api.sandbox.webull.com")
+    ))
+    broker = WebullPaperBroker("account", lambda: SimpleNamespace(account_v2=account), None)
+
+    assert broker.position("SPY261207C00733000") == 1
+    assert broker.position("SPY261207C00732000") == 3
+    assert broker.position("SPY261207C00734000") == 0

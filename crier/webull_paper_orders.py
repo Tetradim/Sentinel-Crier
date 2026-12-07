@@ -270,11 +270,18 @@ class WebullPaperBroker:
         if not re.fullmatch(r"[A-Z]{1,6}[0-9]{6}[CP][0-9]{8}", symbol):
             return sum(whole(row["quantity"]) for row in positions if row.get("symbol") == symbol and not row.get("legs"))
         root, expiry, right, strike = option_parts(symbol)
-        return sum(whole(leg["quantity"]) for row in positions if row.get("option_strategy") == "SINGLE"
-                   for leg in row.get("legs", []) if leg.get("symbol") in (root, symbol)
-                   and leg.get("option_expire_date") == expiry and leg.get("option_type") == right
-                   and Decimal(leg["option_exercise_price"]) == strike
-                   and Decimal(leg["option_contract_multiplier"]) == 100)
+        quantity = 0
+        for row in positions:
+            legs = row.get("legs", [])
+            if row.get("option_strategy") != "SINGLE" or len(legs) != 1:
+                continue
+            leg, = legs
+            if (leg.get("symbol") in (root, symbol) and leg.get("option_expire_date") == expiry
+                    and leg.get("option_type") == right and Decimal(leg["option_exercise_price"]) == strike
+                    and Decimal(leg["option_contract_multiplier"]) == 100):
+                # Webull can report contract quantity on the parent of a single-leg position.
+                quantity += whole(leg["quantity"] if "quantity" in leg else row["quantity"])
+        return quantity
 
     def cancel(self, order):
         self.payload(self.trade().order_v3.cancel_order(self.account, order.client_order_id))

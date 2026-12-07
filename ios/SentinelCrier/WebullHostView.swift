@@ -99,6 +99,7 @@ struct WebullHostView: View {
                         // the customer wait for the periodic fill-display tick.
                         Button("Review bounded exit") { review("exit", trade: trade) }.disabled(!acknowledged)
                     }
+                    .buttonStyle(.borderless)
                 }
             }
             Section("Status") { Text(host.message).font(.footnote).textSelection(.enabled) }
