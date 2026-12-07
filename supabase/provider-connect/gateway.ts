@@ -18,6 +18,7 @@ export interface Options {
   >;
   fetch?: typeof fetch;
   store?: FlowPort;
+  allowCustomerAuthOnly?: boolean;
 }
 const HEADERS = {
   "Cache-Control": "no-store",
@@ -162,7 +163,8 @@ export function createHandler(
       }),
     ]),
   );
-  if (!applications.size || applications.size !== options.applications.length) {
+  if ((!applications.size && !options.allowCustomerAuthOnly) ||
+    applications.size !== options.applications.length) {
     throw new StoreRejected();
   }
   const fetcher = options.fetch ?? fetch;
@@ -186,6 +188,7 @@ export function createHandler(
           version: 1,
           service_url: base,
           providers: [...applications.keys()],
+          ...(options.allowCustomerAuthOnly ? { customer_auth_available: true } : {}),
           auth_project_url: options.projectUrl,
         });
       }

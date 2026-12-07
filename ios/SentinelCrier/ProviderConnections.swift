@@ -114,7 +114,10 @@ struct ProviderGrant: Decodable {
     let credential: String; let guild_id: String; let channel_id: String; let scopes: [String]
 }
 @MainActor final class ProviderConnections: ObservableObject {
-    struct Capabilities: Decodable { let version: Int; let service_url: String; let providers: [String]; let auth_project_url: String }
+    struct Capabilities: Decodable {
+        let version: Int; let service_url: String; let providers: [String]; let auth_project_url: String
+        let customer_auth_available: Bool?
+    }
     private struct Begin: Decodable { let flow: String; let expires_at: Double; let launch_url: String }
     private struct Status: Decodable { let stage: String; let flow: String; let provider: String; let purpose: String; let environment: String; let expires_at: Double }
     private struct Signup: Decodable { let session: CustomerSession?; let requiresEmailConfirmation: Bool }
@@ -123,6 +126,7 @@ struct ProviderGrant: Decodable {
     var canResetIdentity: Bool { hasRetainedIdentity || customer != nil || UserDefaults.standard.string(forKey: "discordOAuthOwner") != nil || AlpacaEnvironment.allCases.contains { (try? AlpacaKeychain.load($0))?.owner != nil } }
     @Published private(set) var customer: CustomerSession?
     @Published private(set) var providers: [String] = []
+    @Published private(set) var customerAuthAvailable = false
     @Published private(set) var message = "Check service availability. API-key and webhook setup remain available."
     @Published private(set) var busy = false
     @Published private(set) var grant: ProviderGrant?
@@ -145,7 +149,7 @@ struct ProviderGrant: Decodable {
     }
     private func clearPending() { pending?.matcher.invalidate(); pending = nil; grant = nil }
     func check(base: String) async {
-        generation = UUID(); let stamp = generation; clearPending(); providers = []; api = nil
+        generation = UUID(); let stamp = generation; clearPending(); providers = []; customerAuthAvailable = false; api = nil
         do {
             let candidate = try ProviderAPI(base: base, session: network)
             let value: Capabilities = try await candidate.call("oauth/capabilities")
@@ -153,11 +157,13 @@ struct ProviderGrant: Decodable {
             let auth = candidate.base.scheme! + "://" + candidate.base.host!
             guard value.version == 1, value.service_url == base, value.auth_project_url == auth,
                   value.providers.allSatisfy({ ["alpaca", "discord"].contains($0) }) else { throw AlpacaError.invalid("Untrusted provider capabilities.") }
-            api = candidate; providers = value.providers; message = providers.isEmpty ? "Provider sign-in is not configured on this service." : "Provider service available."
+            api = candidate; providers = value.providers
+            customerAuthAvailable = !providers.isEmpty || value.customer_auth_available == true
+            message = customerAuthAvailable ? "Crier sign-in available." : "Provider sign-in is not configured on this service."
         } catch { if generation == stamp { message = "Provider sign-in unavailable. Use existing API-key/webhook setup." } }
     }
     func signIn(email: String, password: String, signup: Bool = false) async {
-        guard !busy, let api, !providers.isEmpty else { return }
+        guard !busy, let api, customerAuthAvailable else { return }
         generation = UUID(); let stamp = generation; let life = lifecycle; clearPending(); busy = true
         defer { busy = false }
         do {
@@ -275,7 +281,7 @@ struct ProviderConnectionsView: View {
                     Button("Sign out and remove OAuth credentials", role: .destructive) { connections.logout(workspace: workspace) }
                 }
             }
-            if !connections.providers.isEmpty {
+            if connections.customerAuthAvailable {
                 Section("Crier customer account") {
                     Text("Use your Crier account password here. Your brokerage password is entered only on the provider’s official consent page. Browser consent may ask you to sign in to the same Crier account separately.")
                     if connections.customer == nil {
@@ -288,7 +294,7 @@ struct ProviderConnectionsView: View {
                         Button("Refresh Crier session") { Task { await connections.refreshSession(workspace: workspace) } }
                     }
                 }.disabled(connections.busy)
-                if connections.customer != nil {
+                if connections.customer != nil && !connections.providers.isEmpty {
                     Section("Official provider consent") {
                         Text("Select purpose and environment on Home first. Consent saves no trading or delivery permission.")
                         ForEach(connections.providers, id: \.self) { provider in

@@ -28,6 +28,7 @@ function configuredHandler(): (request: Request) => Promise<Response> {
     encryptionKey: key,
     keyId: Deno.env.get("CRIER_OAUTH_KEY_ID") ?? "primary",
     applications,
+    allowCustomerAuthOnly: Deno.env.get("CRIER_PERSONAL_WEBULL_AUTH") === "true",
   });
 }
 let handler: (request: Request) => Promise<Response>;

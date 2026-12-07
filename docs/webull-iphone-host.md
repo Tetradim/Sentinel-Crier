@@ -25,7 +25,15 @@ For the iPhone order path, install Webull SDK 3.1.2 in the gateway's Python envi
 
 The phone's existing Crier session authorizes capabilities, account lookup, positions, submit, order lookup, and cancellation. The Android connection-check token remains limited to the read-only connection endpoint. Crier submits DAY limit orders for the configured stocks and standard single-leg options. Unknown submissions reconcile by client order ID, and cancel acknowledgment is checked against order detail.
 
-Connect Windows and the iPhone to the same private network and put a trusted HTTPS proxy in front of loopback port 8766. Enter that HTTPS URL under **Webull Host**, sign in through **Provider connections**, and select **Webull sandbox**. Pair the iPhone with a separate Alpaca Paper receiver. Verify the entry and exit on both broker accounts before handing over the route. Preserve the gateway order journal across restarts.
+### Connect the iPhone through Supabase
+
+1. Apply `supabase/migrations/202612070001_webull_paper_requests.sql` to the Crier project and deploy `crier-oauth` and `crier-webull-paper` from `supabase/functions`. Follow the repository's [Crier sign-in deployment guide](provider-connections.md). Keep the existing `crier` trade relay deployed.
+2. In Supabase function secrets, set `CRIER_PERSONAL_WEBULL_AUTH=true`, `CRIER_AUTH_PUBLISHABLE_KEY`, `CRIER_WEBULL_OWNER_ID`, and `CRIER_WEBULL_WORKER_TOKEN`. The owner UUID is the Crier user's Supabase Auth UUID. Use a random URL-safe worker token of at least 32 characters. The gateway and worker use the same project and owner configuration. Supply the Webull credentials and account ID to the Windows gateway process.
+3. On Windows set `CRIER_WEBULL_LOCAL_WORKER_TOKEN` to a second random URL-safe token of at least 32 characters. Use it for the gateway and the Windows worker process. Give the worker process `CRIER_WEBULL_SUPABASE_PROJECT` and the hosted `CRIER_WEBULL_WORKER_TOKEN`. Run `python -m crier.webull_personal_gateway` and `python -m crier.webull_relay_worker`. The worker connects out to Supabase over HTTPS and calls the gateway on loopback. Keep both processes running for the pilot and retain the SQLite journal across restarts.
+4. Use a current iPhone Crier build. In **Provider connections**, sign in through `https://PROJECT_REF.supabase.co/functions/v1/crier-oauth`. In **Webull Host**, set the gateway to `https://PROJECT_REF.supabase.co/functions/v1/crier-webull-paper`, select **Webull sandbox**, and check the account.
+5. Pair the iPhone with a separate Alpaca Paper receiver. Verify the entry and exit on both broker accounts and time order delivery, acknowledgment, and fills separately.
+
+The request queue is scoped to the configured owner. Windows receives a one-time claim for each request and skips requests that expire before dispatch. If the host receives an uncertain result, it reconciles using the existing client order ID. The queue and Windows gateway both preserve that identity on retries. Webull brokerage keys and signing remain on Windows.
 
 ## Candidate customer flow after service activation
 

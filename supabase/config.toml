@@ -14,3 +14,7 @@ verify_jwt = false
 # Native routes verify customer sessions through Auth; browser launch/callback
 # use single-use stored tickets, state and Secure/HttpOnly cookie binding.
 verify_jwt = false
+
+[functions.crier-webull-paper]
+# The function checks the Crier customer session or dedicated Windows worker token.
+verify_jwt = false

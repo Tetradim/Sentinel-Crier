@@ -173,7 +173,14 @@ def main():
         if not all(owner_settings):
             raise SystemExit("Configure the Crier owner, Supabase project and public key, and durable order DB together")
         project, public_key, owner_id, database = owner_settings
-        verifier = supabase_owner(auth, project, public_key, owner_id)
+        check_owner = supabase_owner(auth, project, public_key, owner_id)
+        local_worker = os.getenv("CRIER_WEBULL_LOCAL_WORKER_TOKEN", "").strip()
+        if local_worker and (not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", local_worker) or local_worker == token):
+            raise SystemExit("Use a distinct private loopback worker token")
+
+        def verifier(authorization):
+            return (bool(local_worker) and authorization.isascii()
+                    and secrets.compare_digest(authorization, "Bearer " + local_worker)) or check_owner(authorization)
         path = Path(database).expanduser().resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         with single_process(path.with_suffix(path.suffix + ".lock")):
