@@ -93,6 +93,13 @@ import Foundation
         if !failures.isEmpty { throw AlpacaError.invalid("Broker reconciliation required: " + failures.joined(separator: "; ")) }
     }
 
+    private func cancelRejectedEntry(tradeID: String, eventID: String) throws {
+        guard hosting, let current = state.trades[tradeID]?.desired, current.event_id == eventID,
+              current.action == "enter" || current.action == "replace" else { return }
+        _ = try host(symbol: current.symbol, asset: current.asset, quantity: current.quantity,
+                     price: current.limit_price, tradeID: tradeID, action: "cancel")
+    }
+
     private func recordReconciliation(id: String, index: Int, order: AlpacaOrder) throws {
         if let api, let managed = try managedBank(api), try managed.bank.order(managed.scope, cid: order.client_order_id) != nil { try managed.bank.observe(managed.scope, order) }
         access.brokerObserved(id, IntentDiagnosticRecord.timestamp())
@@ -198,9 +205,7 @@ import Foundation
                 diagnosticStep(mutation.eventID, "reconciled", "client=\(mutation.clientID) broker=\(order.id) status=\(order.status) filled=\(order.filled_qty) average=\(order.filled_avg_price ?? "unavailable")")
                 try recordReconciliation(id: id, index: index, order: order)
                 freshIndexes.insert(index)
-                if order.status == "rejected", hosting, state.trades[id]?.desired?.action != "cancel" {
-                    _ = try host(symbol: desired.symbol, asset: desired.asset, quantity: desired.quantity, price: desired.limit_price, tradeID: id, action: "cancel")
-                }
+                if order.status == "rejected" { try cancelRejectedEntry(tradeID: id, eventID: mutation.eventID) }
             } catch {
                 try Task.checkCancellation()
                 guard self.api === api, pair != nil else { return }
@@ -359,7 +364,7 @@ import Foundation
             if let managed { try managed.bank.observe(managed.scope, order) }
             diagnosticStep(e.event_id, "broker_response", "client=\(clientID) broker=\(order.id) status=\(order.status) filled=\(order.filled_qty) average=\(order.filled_avg_price ?? "unavailable")")
             try commit { s in let index = s.trades[id]!.mutations.firstIndex { $0.clientID == clientID }!; s.trades[id]!.mutations[index].order = order; s.trades[id]!.mutations[index].brokerResponseSession = timerSession }
-            if order.status == "rejected", hosting { _ = try host(symbol: e.symbol, asset: e.asset, quantity: e.quantity, price: e.limit_price, tradeID: id, action: "cancel") }
+            if order.status == "rejected" { try cancelRejectedEntry(tradeID: id, eventID: e.event_id) }
         } catch is IntentDispatchRefused {
             if let managed, try managed.bank.order(managed.scope, cid: clientID) != nil { try managed.bank.notSubmitted(managed.scope, cid: clientID) }
             try commit { s in
@@ -378,7 +383,7 @@ import Foundation
                 s.trades[id]!.mutations[index].notSubmitted = true
                 s.trades[id]!.completed = e.event_id
             }
-            if hosting { _ = try host(symbol: e.symbol, asset: e.asset, quantity: e.quantity, price: e.limit_price, tradeID: id, action: "cancel") }
+            try cancelRejectedEntry(tradeID: id, eventID: e.event_id)
         }
     }
 }

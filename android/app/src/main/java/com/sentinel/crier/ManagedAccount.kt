@@ -82,7 +82,7 @@ class ManagedAccount(private val bank:AccountBank,private val scope:String,priva
    val result=broker.submitPlanned(event,client,quantity,sell,plan) { Duration.between(Instant.parse(f.getString("observed_at")),clock()).toMillis() in 0..10000 && canSubmit() }
    bank.observe(scope,client,result); result
   } catch(e:Superseded) { if(reserved) bank.refuse(scope,client); throw e }
-  catch(e:HttpError) { if(reserved && e.status in setOf(400,401,403)) bank.refuse(scope,client); throw e }
+  catch(e:HttpError) { if(reserved && e.status in definitiveOrderRefusals) bank.refuse(scope,client); throw e }
   catch(e:Exception) { if(!reserved && e !is InterruptedException) throw Superseded(); throw e }
  }
 }

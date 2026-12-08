@@ -24,8 +24,17 @@ class OrderReconciler(
   require(broker.account()==config.getString("account")) { "Account changed" }
   var healthy=true
   for(o in journal.orders(e.getString("trade_id"))) {
-   val knownLocalRefusal=o.broker.isBlank() && o.filled==0 && (o.state=="superseded" || (o.state=="rejected" && journal.meta("known_local_refusal:${o.client}") in setOf("http_400","http_401","http_403")))
-   if(knownLocalRefusal) continue
+   if(o.broker.isBlank() && o.filled==0) {
+    if(o.state=="superseded") continue
+    if(o.state in setOf("unknown","rejected")) {
+     val refusal=journal.meta("known_local_refusal:${o.client}")
+     val retryRecorded=journal.meta("exit_retry_at:${o.client}").toLongOrNull()!=null
+     if(retryRecorded || refusal=="http_429" || (o.state=="rejected" && definitiveOrderRefusals.any { refusal=="http_$it" })) {
+      if(o.state=="unknown") journal.state(o.client,"rejected")
+      continue
+     }
+    }
+   }
    try {
    BrokerLifecycleFence.interrupted()
    if(o.broker.isBlank() && o.filled==0 && broker.locallyRefused(o.client)) {

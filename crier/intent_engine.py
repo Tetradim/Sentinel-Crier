@@ -1,7 +1,7 @@
 """Durable intent executor. Receipt never waits on broker network operations."""
 from datetime import datetime, timezone
 from contextlib import contextmanager
-from .intent_broker import BrokerNotSubmitted, BrokerSuperseded
+from .intent_broker import BrokerNotSubmitted, BrokerRateLimited, BrokerSuperseded
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 import json
 import sqlite3
@@ -43,6 +43,7 @@ class IntentEngine(PolicyJournal):
             CREATE TABLE IF NOT EXISTS intent_settings(id INTEGER PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS intent_pin(id INTEGER PRIMARY KEY, environment TEXT, account TEXT);
             CREATE TABLE IF NOT EXISTS intent_cancel_requested(cid TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS intent_exit_retries(event_id TEXT PRIMARY KEY, cid TEXT NOT NULL, retry_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS intent_settled(id TEXT PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS intent_decisions(event_id TEXT PRIMARY KEY, trade_id TEXT, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS intent_trace(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, monotonic_ns INTEGER NOT NULL, trade_id TEXT NOT NULL, event_id TEXT, stage TEXT NOT NULL, details TEXT NOT NULL);''')
@@ -210,6 +211,14 @@ class IntentEngine(PolicyJournal):
             # These states are written only on a definitive local no-POST outcome.
             # Unknown submissions never acquire a terminal status without broker proof.
             return True
+        if (order['status']=='unknown' and order['broker_id'] is None and Decimal(order['filled'])==0
+                and hasattr(self.broker,'locally_refused') and self.broker.locally_refused(order['cid'])):
+            with self._db() as db:
+                db.execute("UPDATE intent_orders SET status='rejected' WHERE cid=?", (order['cid'],))
+                if order['side']=='buy':
+                    self._stage_host_cancel(db, order['trade_id'], order['sequence'])
+            self._trace(order['trade_id'],'broker_submit_rejected',client_order_id=order['cid'],reason='bank_refusal_recovered')
+            return True
         snap=self.broker.lookup(order['cid'])
         if snap is None:
             self._trace(order['trade_id'],'broker_lookup_unknown',client_order_id=order['cid'])
@@ -266,8 +275,12 @@ class IntentEngine(PolicyJournal):
             self.broker.settled_intent(event,state)
         return {'trade_id':tid,'state':state}
     def _step(self, tid):
-        with self._db() as db: row=db.execute('SELECT * FROM intent_trades WHERE id=?',(tid,)).fetchone()
-        e=json.loads(row['data'])
+        with self._db() as db:
+            row=db.execute('SELECT * FROM intent_trades WHERE id=?',(tid,)).fetchone()
+            e=json.loads(row['data'])
+            retry=db.execute('SELECT cid,retry_at FROM intent_exit_retries WHERE event_id=?',(e['event_id'],)).fetchone()
+        if retry and self.clock()<retry['retry_at']:
+            return {'trade_id':tid,'state':'exit_rate_limited'}
         account=self.broker.verify(e['environment'])
         if not isinstance(account,str) or not account: raise ValueError('Broker must return verified account identity')
         with self._db() as db:
@@ -346,7 +359,7 @@ class IntentEngine(PolicyJournal):
         revision_exits=[o for o in orders if o['side']=='sell' and o['sequence']==e['sequence']]
         revision_sold=sum((Decimal(o['filled']) for o in revision_exits),Decimal(0))
         if side=='sell':
-            if any(o['status']!='filled' for o in revision_exits):
+            if any(o['status']!='filled' and not (retry and o['cid']==retry['cid']) for o in revision_exits):
                 return self._settle(tid,e,'manual_reconcile')
             remaining=min(Decimal(e['quantity'])-revision_sold,bought-sold)
             if snapshot:
@@ -448,12 +461,19 @@ class IntentEngine(PolicyJournal):
             self._trace(tid,'broker_submit_superseded',e['event_id'],client_order_id=cid,reason=refusal['reason'])
             with self._db() as db: db.execute("UPDATE intent_orders SET status='skipped' WHERE cid=?",(cid,))
             return {'trade_id':tid,'state':'superseded'}
-        except BrokerNotSubmitted:
+        except BrokerNotSubmitted as error:
             self._trace(tid,'broker_submit_rejected',e['event_id'],client_order_id=cid)
+            retry_exit = side=='sell' and retry is None and isinstance(error, BrokerRateLimited)
             with self._db() as db:
                 db.execute("UPDATE intent_orders SET status='rejected' WHERE cid=?", (cid,))
                 if side == 'buy':
                     self._stage_host_cancel(db, tid, e['sequence'])
+                if retry_exit:
+                    db.execute('INSERT INTO intent_exit_retries VALUES (?,?,?)',
+                               (e['event_id'],cid,self.clock()+error.retry_after))
+            if retry_exit:
+                self._trace(tid,'exit_rate_limited',e['event_id'],retry_after=error.retry_after)
+                return {'trade_id':tid,'state':'exit_rate_limited'}
             return self._settle(tid,e,'manual_reconcile' if side=='sell' else 'rejected')
         self._trace(tid,'broker_submit_returned',e['event_id'],client_order_id=cid)
         self._reconcile(next(o for o in self._orders(tid) if o['cid']==cid))

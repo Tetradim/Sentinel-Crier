@@ -11,7 +11,7 @@ from fastapi import FastAPI, Header, HTTPException
 import httpx
 import pytest
 
-from crier.intent_broker import AlpacaIntentBroker
+from crier.intent_broker import AlpacaIntentBroker, BrokerRateLimited
 from crier.intent_device import IntentDevice
 from crier.intent_relay import IntentRelay, sync_router
 
@@ -255,3 +255,67 @@ def test_phase5_lost_broker_post_response_restarts_without_duplicate(rig):
     saved = rig.follower.engine.status()['orders'][0]
     assert saved['broker_id'] == rig.follower_api.orders[saved['cid']]['id']
     assert saved['status'] == 'new'
+
+
+@pytest.mark.parametrize('throttle_target', ['contract', 'post'])
+def test_rate_limited_option_exit_retries_after_cooldown_and_restart(rig, monkeypatch, throttle_target):
+    event = rig.command(quantity=1)
+    engine = rig.follower.engine
+    assert engine.tick()[0]['state'] == 'submitted'
+    rig.follower_api.fill(rig.follower_api.posts[0]['client_order_id'], 1, 'filled')
+    engine.tick()
+    transport = rig.follower_api.client._transport
+    respond = transport.handler
+    throttled = []
+
+    def limit_first_exit(request):
+        on_contract = throttle_target == 'contract' and '/options/contracts/' in request.url.path
+        on_post = throttle_target == 'post' and request.method == 'POST' and request.url.path == '/v2/orders'
+        if not throttled and (on_contract or on_post):
+            throttled.append(request.method)
+            return httpx.Response(429, headers={'Retry-After': '4'}, json={'code': 42910000})
+        return respond(request)
+
+    monkeypatch.setattr(transport, 'handler', limit_first_exit)
+    now = [100.0]
+    engine.clock = lambda: now[0]
+    monkeypatch.setattr('crier.intent_broker._rate_limit_until', {})
+    monkeypatch.setattr('crier.intent_broker.monotonic', lambda: now[0])
+    rig.command('exit', trade_id=event.trade_id)
+    assert engine.tick()[0]['state'] == 'exit_rate_limited'
+    assert len(throttled) == 1
+    assert [o['side'] for o in rig.follower_api.posts] == ['buy']
+    rig.restart_follower()
+    rig.follower.engine.clock = lambda: now[0]
+    now[0] += 3
+    assert rig.follower.engine.tick()[0]['state'] == 'exit_rate_limited'
+    assert [o['side'] for o in rig.follower_api.posts] == ['buy']
+    now[0] += 1
+    assert rig.follower.engine.tick()[0]['state'] == 'submitted'
+    assert [o['side'] for o in rig.follower_api.posts] == ['buy', 'sell']
+
+
+def test_alpaca_cooldown_suppresses_reads_on_a_reconnected_adapter(monkeypatch):
+    monkeypatch.setattr('crier.intent_broker._rate_limit_until', {})
+    calls = []
+    now = [100.0]
+    monkeypatch.setattr('crier.intent_broker.monotonic', lambda: now[0])
+
+    def respond(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={'Retry-After': '4'})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        broker = AlpacaIntentBroker('paper', 'synthetic-key', 'synthetic-secret', 'account', client)
+        with pytest.raises(BrokerRateLimited, match='429'):
+            broker.lookup('original')
+        now[0] += 3
+        broker = AlpacaIntentBroker('paper', 'synthetic-key', 'synthetic-secret', 'account', client)
+        with pytest.raises(BrokerRateLimited, match='429'):
+            broker.lookup('original')
+        assert len(calls) == 1
+        now[0] += 1
+        assert broker.lookup('original') is None
+        assert len(calls) == 2

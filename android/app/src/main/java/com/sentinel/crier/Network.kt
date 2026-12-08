@@ -4,6 +4,7 @@ import org.json.JSONTokener
 import java.net.HttpURLConnection
 import java.net.URI
 class Superseded:Exception("Intent superseded before broker submission")
+internal val definitiveOrderRefusals = setOf(400, 401, 403, 429)
 class HttpError(val status: Int, val retryAfter:Long=0): Exception("HTTP $status")
 object Network {
  fun request(url: String, method: String = "GET", headers: Map<String,String> = emptyMap(), body: JSONObject? = null): JSONObject = requestValue(url,method,headers,body) as JSONObject
@@ -57,7 +58,9 @@ class Broker(private val config: JSONObject, private val http:OAuthHttp=OAuthHtt
   return JSONObject().put("account",account.getString("id")).put("environment",config.getString("environment")).put("symbol",symbol).put("asset",asset).put("currency","USD").put("multiplier",LivePolicy.multiplier(asset,multiplier))
  }
  override fun submitPlanned(event:JSONObject,client:String,quantity:Int,sell:Boolean,plan:JSONObject,canSubmit:()->Boolean):JSONObject {
-  val fresh=try { binding(event) } catch(_:Exception) { throw Superseded() }
+  val fresh=try { binding(event) }
+  catch(error:HttpError) { if(error.status==429) throw error else throw Superseded() }
+  catch(_:Exception) { throw Superseded() }
   val pinned=plan.getJSONObject("binding")
   if(listOf("account","environment","symbol","asset","currency","multiplier").any { fresh.get(it).toString()!=pinned.get(it).toString() }) throw Superseded()
   return post(event,client,quantity,sell,if(plan.isNull("price")) null else plan.getString("price"),canSubmit)

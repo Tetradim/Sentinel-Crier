@@ -4,10 +4,16 @@ No HTTP retries are configured: a timed-out POST is resolved by the engine using
 its persisted client_order_id. Credentials are kept in memory, never the journal.
 """
 from decimal import Decimal
+from threading import Lock
+from time import monotonic, time
 from urllib.parse import quote
 import httpx
 
+from .alpaca import MAX_RETRY_AFTER_SECONDS, retry_after_seconds
+
 HOSTS={'paper':'https://paper-api.alpaca.markets','live':'https://api.alpaca.markets'}
+_rate_limit_lock = Lock()
+_rate_limit_until = {}
 
 def alpaca_headers(key='', secret='', *, bearer=''):
     if bearer:
@@ -21,6 +27,24 @@ def alpaca_headers(key='', secret='', *, bearer=''):
 class BrokerNotSubmitted(RuntimeError):
     """Broker definitely did not accept an order; safe to invalidate the intent."""
 
+class BrokerRateLimited(BrokerNotSubmitted):
+    """Alpaca explicitly refused the request or its cooldown prevented dispatch."""
+
+    def __init__(self, retry_after):
+        super().__init__('Alpaca HTTP 429 rate limit')
+        self.retry_after = retry_after
+
+
+def _rate_limit_delay(headers):
+    retry_after = retry_after_seconds(headers)
+    if retry_after:
+        return retry_after
+    try:
+        return max(1, min(MAX_RETRY_AFTER_SECONDS, int(headers['X-RateLimit-Reset']) - time()))
+    except (KeyError, ValueError, OverflowError):
+        return 5
+
+
 class BrokerSuperseded(RuntimeError):
     """Preflight finished but the durable instruction changed before dispatch."""
 
@@ -32,8 +56,22 @@ class AlpacaIntentBroker:
         self.data_headers=alpaca_headers(key,secret,bearer=bearer)
         self.url=HOSTS[environment]
         self.client=client or httpx.Client(headers=self.data_headers,timeout=15,trust_env=False,follow_redirects=False)
+
     def _request(self, method, path, **kwargs):
+        scope = (self.environment, self.account)
+        with _rate_limit_lock:
+            remaining = _rate_limit_until.get(scope, 0) - monotonic()
+            if remaining > 0:
+                raise BrokerRateLimited(remaining)
+            _rate_limit_until.pop(scope, None)
         response=self.client.request(method,self.url+path,follow_redirects=False,**kwargs)
+        if response.status_code == 429:
+            delay = _rate_limit_delay(response.headers)
+            with _rate_limit_lock:
+                now = monotonic()
+                deadline = max(_rate_limit_until.get(scope, 0), now + delay)
+                _rate_limit_until[scope] = deadline
+            raise BrokerRateLimited(deadline - now)
         response.raise_for_status()
         return response.json() if response.content else None
     def verify(self, environment):
@@ -72,7 +110,7 @@ class AlpacaIntentBroker:
             else:
                 self.verify(self.environment)
                 self._asset(order['symbol'],order['asset'])
-        except BrokerSuperseded:
+        except (BrokerSuperseded, BrokerRateLimited):
             raise
         except Exception as exc:
             raise BrokerNotSubmitted('Account or instrument preflight failed') from exc

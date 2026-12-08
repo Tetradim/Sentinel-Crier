@@ -157,3 +157,46 @@ def test_stocks_and_options_share_cash_but_not_options_capacity(tmp_path):
     managed.submit_intent_checked(option_order,lambda:True,event=option_event,trade_id=option_event['trade_id'],ordinal=0)
     assert bank.account(SCOPE)['available']=='937'
     assert broker.posts==2
+
+
+def test_exit_recovers_a_bank_refusal_saved_before_engine_interruption(tmp_path, monkeypatch):
+    from crier.intent_engine import IntentEngine
+    from test_intent_engine import event
+
+    bank = setup_bank(tmp_path)
+    broker = Broker()
+    broker.position = lambda symbol: broker.positions.get(symbol, 0)
+    managed = ManagedAccount(bank, SCOPE, 'alice', broker)
+    path = tmp_path / 'route.sqlite3'
+    engine = IntentEngine(path, managed)
+    engine.save_settings({'enabled': True})
+    contract = dict(symbol=SYMBOL, asset='option', quantity=1, limit_price='0.20')
+    entry = event(**contract)
+    engine.accept(entry)
+    assert engine.tick()[0]['state'] == 'submitted'
+    buy = managed.make_order_id(entry, 'buy', 0)
+    broker.rows[buy].update(status='filled', filled_qty='1', filled_avg_price='0.20')
+    broker.positions[SYMBOL] = 1
+    engine.tick()
+
+    def refused(*args):
+        raise BrokerNotSubmitted('Definite broker refusal')
+
+    def interrupted(*args, **kwargs):
+        try:
+            return submit(*args, **kwargs)
+        except BrokerNotSubmitted as error:
+            raise RuntimeError('Interrupted before the route recorded the refusal') from error
+
+    submit = managed.submit_intent_checked
+    with monkeypatch.context() as patch:
+        patch.setattr(broker, 'submit_checked', refused)
+        patch.setattr(managed, 'submit_intent_checked', interrupted)
+        engine.accept(event('exit', 2, trade_id=entry['trade_id'], **contract))
+        assert engine.tick()[0]['state'] == 'reconcile_required'
+    assert engine.status()['orders'][-1]['status'] == 'unknown'
+    engine = IntentEngine(path, ManagedAccount(bank, SCOPE, 'alice', broker))
+    assert engine.tick()[0]['state'] == 'manual_reconcile'
+    engine.accept(event('exit', 3, trade_id=entry['trade_id'], **contract))
+    assert engine.tick()[0]['state'] == 'submitted'
+    assert [row['side'] for row in broker.rows.values()] == ['buy', 'sell']

@@ -158,10 +158,8 @@ def observe(config):
         _observe(config)
 
 
-def _retry_after(error):
-    if not isinstance(error, httpx.HTTPStatusError):
-        return 0
-    value = error.response.headers.get('Retry-After', '').strip()
+def retry_after_seconds(headers):
+    value = headers.get('Retry-After', '').strip()
     if not value:
         return 0
     if value.isascii() and value.isdecimal():
@@ -205,7 +203,8 @@ def _observe(config):
                 if not backoff:
                     store.audit('invalid', {'reason': 'Alpaca poll failed; persisted cursor retained. Check credentials, activity support and connectivity.'})
                 backoff = min(max(POLL_SECONDS, backoff * 2), MAX_BACKOFF_SECONDS)
-                delay = max(backoff, _retry_after(error))
+                retry_after = retry_after_seconds(error.response.headers) if isinstance(error, httpx.HTTPStatusError) else 0
+                delay = max(backoff, retry_after)
             else:
                 state(result['state'])
                 if backoff:

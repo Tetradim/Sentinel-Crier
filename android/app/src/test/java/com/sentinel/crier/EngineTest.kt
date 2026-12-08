@@ -156,6 +156,43 @@ class EngineTest {
    engine(s,b).step(event()); assertEquals(0,b.posts); assertTrue(s.done)
   }
  }
+
+ @Test fun rateLimitedExitAllowsAFreshExitAfterReconnect() {
+  val (s,b)=cancelSetup()
+  val exit=event("exit",2).put("symbol","SPY261218C00750000").put("asset","option")
+  b.remote!!.put("symbol",exit.getString("symbol")).put("status","canceled").put("filled_qty","2")
+  b.submissionError=HttpError(429,4)
+  val refusal=assertThrows(HttpError::class.java) { engine(s,b).step(exit) }
+  assertEquals(429,refusal.status)
+  assertEquals("rejected",s.os.last().state)
+  assertEquals(0,b.posts)
+  b.submissionError=null
+  s.rev=Pair(3,true)
+  engine(s,b).step(JSONObject(exit.toString()).put("event_id","retry-exit").put("sequence",3))
+  assertEquals(1,b.posts)
+  assertEquals(2,b.quantity)
+ }
+ @Test fun rateLimitedExitAttemptsOneRetryAfterCooldown() {
+  val (s,b)=cancelSetup()
+  val exit=event("exit",2).put("symbol","SPY261218C00750000").put("asset","option")
+  b.remote!!.put("symbol",exit.getString("symbol")).put("status","canceled").put("filled_qty","2")
+  val conf=JSONObject().put("account","account").put("role","follower")
+  var wall=Instant.now()
+  var attempts=0
+  b.beforeSubmit={ attempts++ }
+  b.submissionError=HttpError(429,4)
+  fun step()=Engine(s,conf,b,clock={wall}) { false }.step(exit)
+  assertThrows(HttpError::class.java) { step() }
+  wall=wall.plusSeconds(3)
+  step()
+  assertEquals(1,attempts)
+  wall=wall.plusSeconds(1)
+  assertThrows(HttpError::class.java) { step() }
+  wall=wall.plusSeconds(60)
+  step()
+  assertEquals(2,attempts)
+  assertEquals(0,b.posts)
+ }
  @Test fun optionDecimalPremiumPartialFillAndUnrelatedHoldingsStayBoundedAfterResume() {
   val (s,b)=cancelSetup(); var current=event("exit",2).put("symbol","SPY261218C00750000").put("asset","option").put("limit_price","0.20")
   b.remote!!.put("symbol",current.getString("symbol")).put("status","partially_filled").put("filled_qty","2").put("filled_avg_price","0.23"); b.available=100

@@ -184,6 +184,64 @@ final class Phase2RecoveryTests: XCTestCase {
         XCTAssertNil(restored.state.trades[event.trade_id]?.mutations.first?.order)
         XCTAssertEqual(restored.state.unresolved, [event.trade_id])
     }
+
+    func testHostExitRateLimitPreservesFollowerExitInstruction() async throws {
+        try await verifyHostExitRefusalPreservesFollowerInstruction(alreadySubmitted: false)
+    }
+
+    func testHostSellRejectionDuringReconciliationPreservesFollowerExitInstruction() async throws {
+        try await verifyHostExitRefusalPreservesFollowerInstruction(alreadySubmitted: true)
+    }
+
+    private func verifyHostExitRefusalPreservesFollowerInstruction(alreadySubmitted: Bool) async throws {
+        let symbol = "SPY261218C00750000"
+        let event = IntentEvent.make(trade: UUID().uuidString.lowercased(), sequence: 2, action: "exit", environment: .paper, symbol: symbol, asset: "option", quantity: 1, price: "0.20")
+        let fill = AlpacaOrder(id: "entry-broker", client_order_id: "entry", symbol: symbol, status: "filled", qty: "1", limit_price: "0.20", filled_qty: "1", filled_avg_price: "0.20", side: "buy")
+        var trade = IntentTrade()
+        try trade.accept(event)
+        trade.policySnapshot = .legacy(event)
+        trade.mutations = [IntentMutation(clientID: "entry", eventID: "original", sell: false, quantity: 1, order: fill)]
+        if alreadySubmitted {
+            trade.mutations.append(IntentMutation(clientID: "exit", eventID: event.event_id, sell: true, quantity: 1))
+        }
+        var saved = IntentState()
+        saved.trades[event.trade_id] = trade
+        saved.outgoing = [event]
+        let (controller, file) = try makeController(saved)
+        defer { controller.disconnect(); try? FileManager.default.removeItem(at: file) }
+        var attemptedExit = false
+        AlpacaMockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/v2/account":
+                return (200, Data(#"{"id":"account","status":"ACTIVE","buying_power":"1000","equity":"1000","trading_blocked":false,"account_blocked":false}"#.utf8))
+            case "/v2/orders:by_client_order_id":
+                let clientID = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
+                if clientID == "exit" {
+                    let rejected = AlpacaOrder(id: "exit-broker", client_order_id: "exit", symbol: symbol, status: "rejected", qty: "1", limit_price: "0.20", filled_qty: "0", filled_avg_price: nil, side: "sell")
+                    return (200, try JSONEncoder().encode(rejected))
+                }
+                XCTAssertEqual(clientID, "entry")
+                return (200, try JSONEncoder().encode(fill))
+            case "/v2/positions":
+                return (200, try JSONSerialization.data(withJSONObject: [["symbol": symbol, "qty": "1", "qty_available": "1", "avg_entry_price": "0.20"]]))
+            case "/v2/orders":
+                attemptedExit = true
+                return (429, Data())
+            default:
+                XCTFail("Unexpected request: \(request.url?.path ?? "")")
+                return (404, Data())
+            }
+        }
+        try controller.connect(api: api(), account: "account", pairing: pair("host"), startWorkers: false)
+        await controller.process()
+        XCTAssertEqual(attemptedExit, !alreadySubmitted)
+        let exit = controller.state.trades[event.trade_id]?.mutations.last
+        if alreadySubmitted { XCTAssertEqual(exit?.order?.status, "rejected") }
+        else { XCTAssertEqual(exit?.notSubmitted, true) }
+        XCTAssertEqual(controller.state.trades[event.trade_id]?.desired, event)
+        XCTAssertEqual(controller.state.outgoing, [event])
+    }
+
     func testOptionExitIsBoundedByTrackedPartialFillDespiteUnrelatedHoldings() async throws {
         let symbol = "SPY261218C00750000"
         let event = IntentEvent.make(trade: UUID().uuidString.lowercased(), sequence: 2, action: "exit", environment: .paper, symbol: symbol, asset: "option", quantity: 2, price: "0.20")

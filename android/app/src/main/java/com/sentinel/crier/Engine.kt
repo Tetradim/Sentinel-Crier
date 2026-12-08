@@ -9,11 +9,25 @@ class Engine(private val journal:IntentStore,private val config:JSONObject,priva
  private val reconciliationError get()=reconciler.reconciliationError
  val reconciliationHealthy get()=reconciler.reconciliationHealthy
 
+ private fun cancelRejectedEntry(e:JSONObject,trade:String,seq:Int) {
+  if(config.getString("role")!="host") return
+  synchronized(journal) {
+   if(journal.revision(trade)==Pair(seq,false)) {
+    journal.create("cancel",e.getString("symbol"),e.getString("asset"),e.getInt("quantity"),e.getString("limit_price"),e.getString("environment"),trade)
+   }
+  }
+ }
+
  private val terminal=setOf("filled","canceled","expired","rejected","replaced","superseded")
  fun step(e:JSONObject) {
   broker.observeIntent(e)
   journal.diagnostic(e.getString("event_id"),"execution_started","Account validation and reconciliation")
   val trade=e.getString("trade_id"); val seq=e.getInt("sequence"); val action=e.getString("action")
+  val retry=if(action=="exit") journal.orders(trade).firstOrNull {
+   it.sequence==seq && journal.meta("exit_retry_at:${it.client}").isNotBlank()
+  } else null
+  val retryAt=retry?.let { journal.meta("exit_retry_at:${it.client}").toLongOrNull() }
+  if(retryAt!=null && clock().toEpochMilli()<retryAt) return
   val reconciled=reconcile(e)
   val orders=journal.orders(trade)
   val revision=journal.revision(trade)
@@ -43,10 +57,11 @@ class Engine(private val journal:IntentStore,private val config:JSONObject,priva
   val filled=orders.filter { it.side=="buy" }.sumOf { it.filled }
   val sold=orders.filter { it.side=="sell" }.sumOf { it.filled }
   val own=orders.lastOrNull { it.sequence==seq }
-  if(own!=null && !(sell && own.state=="filled")) {
+  val retryRefusedExit=own!=null && own.client==retry?.client && own.state=="rejected"
+  if(own!=null && !(sell && (own.state=="filled" || retryRefusedExit))) {
    if(own.state in terminal) {
     if(sell && own.state!="filled") journal.setMeta("status","Exit stopped: ${own.state}. Inspect broker and create a new exit revision if needed.")
-    if(own.state=="rejected" && !sell && config.getString("role")=="host" && !revision.second) journal.create("cancel",e.getString("symbol"),e.getString("asset"),e.getInt("quantity"),e.getString("limit_price"),e.getString("environment"),trade)
+    if(own.state=="rejected" && !sell) cancelRejectedEntry(e,trade,seq)
     journal.mark(e.getString("event_id"),false)
    }
    return
@@ -139,10 +154,14 @@ class Engine(private val journal:IntentStore,private val config:JSONObject,priva
    OrderObservation.validate(result,client,e.getString("symbol"),if(sell) "sell" else "buy",qty,0); reconciler.submitted(client); journal.update(client,result) }
   catch(_:Superseded) { journal.state(client,"superseded"); journal.diagnostic(e.getString("event_id"),"broker_not_submitted",refused); journal.setMeta("status","Not submitted before dispatch: $refused. Journal retained; use a new revision if needed.") }
   catch(error:HttpError) {
-   if(error.status in setOf(400,401,403)) {
+   if(error.status in definitiveOrderRefusals) {
+    if(sell && error.status==429 && retry==null) {
+     val delay=if(error.retryAfter>0) error.retryAfter.coerceAtMost(86400) else 5
+     journal.setMeta("exit_retry_at:$client",clock().plusSeconds(delay).toEpochMilli().toString())
+    }
     journal.setMeta("known_local_refusal:$client","http_${error.status}")
     journal.state(client,"rejected")
-    if(!sell && config.getString("role")=="host") journal.create("cancel",e.getString("symbol"),e.getString("asset"),e.getInt("quantity"),e.getString("limit_price"),e.getString("environment"),trade)
+    if(!sell) cancelRejectedEntry(e,trade,seq)
    }
    throw error
   }

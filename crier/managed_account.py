@@ -79,6 +79,10 @@ class ManagedAccount:
                 if row['trade']==event['trade_id'] and not any(row[name] for name in ('units','pending_buy_units','pending_exit_units')):
                     self.bank.retire(self.scope,self.route,event['trade_id'],'settled_empty')
 
+    def locally_refused(self, cid):
+        row = self.bank.order(self.scope, cid)
+        return bool(row and row['status']=='rejected' and row['broker_id']=='local-no-post:'+cid and not row['filled'])
+
     def lookup(self, cid):
         with self.bank.locked(self.scope):
             row = self.bank.order(self.scope, cid)

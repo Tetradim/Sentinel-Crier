@@ -302,7 +302,12 @@ class IntentDevice:
                     self.reporter.results={r["trade_id"]:r for r in results if 'trade_id' in r}
                     self.reporter.changed.set()
                     reconciliation=any(r.get('state') in ('reconcile_required','waiting_for_reconciliation') or r.get('reconciliation_required') is True for r in results)
-                    emit(self.observe,'execution','blocked' if reconciliation else 'healthy','reconciliation_required' if reconciliation else 'checked')
+                    if reconciliation:
+                        emit(self.observe,'execution','blocked','reconciliation_required')
+                    elif any(r.get('state')=='exit_rate_limited' for r in results):
+                        emit(self.observe,'execution','degraded','rate_limited')
+                    else:
+                        emit(self.observe,'execution','healthy','checked')
                     self.recover_host_cancels()
                 except Exception:
                     emit(self.observe,'execution','blocked','reconciliation_required')
