@@ -229,7 +229,18 @@ class MainActivity:Activity(),RouteOwner {
   button("Share diagnostics CSV") { shareDiagnostics(true) }
   button("Save diagnostics JSON file") { saveDiagnostics(false) }
   button("Save diagnostics CSV file") { saveDiagnostics(true) }
-  button("Refresh journal status") { status.text="${if(SyncService.active(this)) "Workers active" else "Workers stopped / suspended"} · ${if(getSharedPreferences("controls",MODE_PRIVATE).getBoolean("paused",true)) "entries paused" else "entries enabled"}\n${journal.meta("visibility")}\n${journal.meta("service")}\n${journal.meta("connection")}\n${journal.meta("status")}\n${journal.meta("protocolStatus")}\n${journal.summary()}\nDiscord: ${journal.alertSummary()} ${journal.meta("discordStatus")}" }
+  button("Refresh journal status") {
+   val active=SyncService.active(this)
+   val paused=getSharedPreferences("controls",MODE_PRIVATE).getBoolean("paused",true)
+   val execution=if(active) {
+    listOf(if(paused) "Workers active · entries paused" else "Workers active · entries enabled",
+     journal.meta("service"),journal.meta("connection"),journal.meta("status"),journal.meta("protocolStatus"))
+   } else {
+    listOf("Workers stopped / suspended · reconnect required")
+   }
+   status.text=(execution+listOf(journal.meta("visibility"),journal.summary(),
+    "Discord: ${journal.alertSummary()} ${journal.meta("discordStatus")}")).filter { it.isNotBlank() }.joinToString("\n")
+  }
   panel.addView(TextView(this).apply { text="Keep Crier running for mirroring. Android may stop background data sync; reopen to resume. Unknown broker outcomes remain blocked until reconciled. Cancel stops the unfilled remainder; Exit closes only this trade's acquired holdings." })
  }
  private fun findButton(view:android.view.View,label:String):Button? {

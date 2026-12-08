@@ -41,7 +41,6 @@ class HostOrderTicket(private val activity:Activity,private val panel:LinearLayo
       requireHost(action); val current=Vault(activity).read(); require(Settings.sameIdentity(config,current)) { "Selected account changed; review again" }
       val e=if(action=="enter") journal.create(action,ticker,instrument,quantity,limit,current.getString("environment")) else journal.create(action,ticker,instrument,quantity,limit,current.getString("environment"),tradeId)
       trade.setText(e.getString("trade_id")); journal.setMeta("lastTrade",e.getString("trade_id"))
-      if(!SyncService.active(activity)) SyncService.requestStart(activity)
       message("Journaled $action; broker and relay dispatch independently")
      } catch(error:Exception) { message(error.message ?: "Instruction not accepted") }
     }.setNegativeButton("Back to ticket",null).show()
@@ -50,6 +49,8 @@ class HostOrderTicket(private val activity:Activity,private val panel:LinearLayo
  }
  private fun requireHost(action:String) {
   require(Vault(activity).read().optString("role")=="host") { "Only host creates intents" }
-  require(action !in setOf("enter","replace") || !activity.getSharedPreferences("controls",0).getBoolean("paused",true)) { "Enable execution first" }
+  val controls=activity.getSharedPreferences("controls",0)
+  require(SyncService.active(activity) && controls.getBoolean("enabled",false)) { "Reconnect execution before sending instructions" }
+  require(action !in setOf("enter","replace") || !controls.getBoolean("paused",true)) { "Enable execution first" }
  }
 }
