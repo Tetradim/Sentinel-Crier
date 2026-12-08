@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import pytest
 from crier.desktop_connections import DesktopConnections
 from crier.desktop_runtime import DesktopSession
@@ -16,6 +17,14 @@ async def lookup(environment, key, secret):
 
 def factory(folder, **kwargs):
     return DesktopSession(folder, account_lookup=lookup, broker_factory=Broker, start_workers=False, **kwargs)
+
+def test_registry_database_closes_after_transaction(tmp_path):
+    manager = DesktopConnections(tmp_path, factory)
+    with manager.database() as db:
+        assert db.execute('SELECT count(*) FROM routes').fetchone() == (1,)
+    with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+        db.execute('SELECT count(*) FROM routes')
+
 
 def test_registry_migration_selection_and_restart(tmp_path):
     evidence = tmp_path / 'journal' / 'old-evidence'

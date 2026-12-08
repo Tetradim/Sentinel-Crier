@@ -1,6 +1,6 @@
 """Durable route identity and isolated Windows sessions (Alpaca execution only)."""
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing, contextmanager
 import inspect
 import json
 import re
@@ -59,8 +59,10 @@ class DesktopConnections:
                     self.claim(route['id'], environment, saved['account'])
             self.import_journal_claims(route['id'], session.folder)
 
+    @contextmanager
     def database(self):
-        return sqlite3.connect(self.folder / 'connections.sqlite3')
+        with closing(sqlite3.connect(self.folder / 'connections.sqlite3')) as db, db:
+            yield db
 
     def routes(self):
         with self.database() as db:
@@ -109,7 +111,7 @@ class DesktopConnections:
         for path in (folder / 'journal').glob('intent-*.sqlite3'):
             if path.name == 'intent-device.sqlite3': continue
             try:
-                with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as db:
+                with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
                     rows = db.execute('SELECT id,environment,account FROM intent_pin').fetchall()
                 if len(rows) > 1 or (rows and rows[0][0] != 1):
                     raise ValueError('Conflicting retained journal account evidence.')
@@ -264,7 +266,7 @@ class DesktopConnections:
                     for route,other in self.sessions.items():
                         for path in (other.folder/'journal').glob('intent-*.sqlite3'):
                             if path.name=='intent-device.sqlite3': continue
-                            with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+                            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
                                 pin=db.execute('SELECT environment,account FROM intent_pin WHERE id=1').fetchone()
                             if pin and tuple(pin)==(scope.environment,scope.account):
                                 verify_legacy_journal(path,raw,scope,self.bank,route)
