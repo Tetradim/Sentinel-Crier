@@ -1,0 +1,75 @@
+name: iPhone upgrade persistence
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_build:
+        description: Simulator build number, greater than signed build 2
+        required: true
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-upgrade:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CANDIDATE_BUILD: ${{ inputs.candidate_build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 1e5a1f4604a3f59bfd93018b64a0595f197cf708
+          path: build-two-source
+      - name: Select Xcode and boot a fresh iPhone simulator
+        run: |
+          bash scripts/select_xcode.sh
+          bash scripts/ios_simulator.sh
+      - run: brew install xcodegen
+      - name: Seed build 2 source and replace it in place
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_BUILD" =~ ^[1-9][0-9]*$ ]] && (( CANDIDATE_BUILD > 2 ))
+
+          install_test_source() {
+            local source_root="$1"
+            cp tests/ios-upgrade/UpgradePersistenceTests.swift "$source_root/ios/SentinelCrier/"
+            python3 - "$source_root/ios/project.yml" <<'PY'
+          import pathlib
+          import sys
+
+          project = pathlib.Path(sys.argv[1])
+          before = "      - path: SentinelCrier/ConnectionRoutesTests.swift\n"
+          config = project.read_text()
+          if config.count(before) != 1:
+              raise SystemExit("Expected exactly one TradingTests source list")
+          project.write_text(config.replace(before, before + "      - path: SentinelCrier/UpgradePersistenceTests.swift\n"))
+          PY
+            (cd "$source_root/ios" && xcodegen generate --spec project.yml)
+          }
+
+          run_test() {
+            local source_root="$1" build_number="$2" method="$3" phase="$4"
+            xcodebuild -project "$source_root/ios/SentinelCrier.xcodeproj" \
+              -scheme TradingTests -configuration Debug \
+              -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_ID" \
+              -derivedDataPath "$RUNNER_TEMP/$phase" \
+              -parallel-testing-enabled NO \
+              -resultBundlePath "$RUNNER_TEMP/upgrade-$phase.xcresult" \
+              "-only-testing:TradingTests/UpgradePersistenceTests/$method" \
+              CURRENT_PROJECT_VERSION="$build_number" CODE_SIGN_IDENTITY=- test
+          }
+
+          install_test_source build-two-source
+          install_test_source .
+          run_test build-two-source 2 testSeedBuildTwo baseline
+          run_test . "$CANDIDATE_BUILD" testReadAfterReplacement candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-upgrade-results
+          path: ${{ runner.temp }}/upgrade-*.xcresult
+          if-no-files-found: warn
