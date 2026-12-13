@@ -83,10 +83,11 @@ def test_build_numbers_never_reset_previous_upload():
 
 def test_ipa_manifest_checks_actual_bundle_and_records_provenance(tmp_path):
     ipa = tmp_path / "Crier.ipa"
-    def write(version):
+    def write(version, families=(1,), orientations=("UIInterfaceOrientationPortrait",)):
         with zipfile.ZipFile(ipa, "w") as package:
             package.writestr("Payload/Crier.app/Info.plist", plistlib.dumps({
-                "CFBundleIdentifier": release.BUNDLE, "CFBundleShortVersionString": version, "CFBundleVersion": "12"}))
+                "CFBundleIdentifier": release.BUNDLE, "CFBundleShortVersionString": version, "CFBundleVersion": "12",
+                "UIDeviceFamily": list(families), "UISupportedInterfaceOrientations": list(orientations)}))
     write("0.2.0")
     result = release.manifest(ipa, "0.2.0", 12, "commit", "https://example.com", {"certificate": {"sha256": "public"}})
     assert len(result["sha256"]) == 64
@@ -94,6 +95,9 @@ def test_ipa_manifest_checks_actual_bundle_and_records_provenance(tmp_path):
     assert result["physical_device_acceptance"] == "deferred"
     write("0.1.0")
     with pytest.raises(ValueError): release.manifest(ipa, "0.2.0", 12, "commit", "url", {})
+    write("0.2.0", families=(1, 2), orientations=())
+    with pytest.raises(ValueError, match="must target iPhone"):
+        release.manifest(ipa, "0.2.0", 12, "commit", "url", {})
 
 
 def test_project_defaults_follow_release_source():

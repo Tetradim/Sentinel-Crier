@@ -93,6 +93,8 @@ def manifest(ipa, version, build, commit, endpoint, signing):
         info = plistlib.loads(package.read(infos[0]))
     if (info.get("CFBundleIdentifier"), info.get("CFBundleShortVersionString"), str(info.get("CFBundleVersion"))) != (BUNDLE, version, str(build)):
         raise ValueError("Exported IPA identity/version does not match requested release")
+    if info.get("UIDeviceFamily") != [1] or "UIInterfaceOrientationPortrait" not in info.get("UISupportedInterfaceOrientations", []):
+        raise ValueError("Exported IPA must target iPhone and declare portrait support")
     return {"schema": "crier.ios-release.v1", "ipa": ipa.name, "sha256": hashlib.sha256(ipa.read_bytes()).hexdigest(),
             "commit": commit, "version": version, "build_number": build, "public_endpoint": endpoint,
             "signing": signing, "physical_device_acceptance": "deferred", "apple_processing": "not_verified"}

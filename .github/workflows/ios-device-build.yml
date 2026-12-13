@@ -119,7 +119,11 @@ jobs:
           PY
           API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/private_keys" xcrun altool --upload-app --type ios \
             --file "$RUNNER_TEMP"/CrierExport/*.ipa --apiKey "$APP_STORE_CONNECT_KEY_ID" \
-            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/crier-upload.log"
+          if grep -Eq 'UPLOAD FAILED|Failed to upload package|Validation failed' "$RUNNER_TEMP/crier-upload.log"; then
+            echo 'App Store Connect rejected the upload.' >&2
+            exit 1
+          fi
       - name: Remove signing and upload credentials
         if: always()
         run: |
