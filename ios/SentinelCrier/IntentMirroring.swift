@@ -39,7 +39,7 @@ import SwiftUI
     private func managedBank(_ api: AlpacaREST) throws -> ManagedAccountBank? {
         let scope = BankScope(account: state.accountID, environment: api.environment)
         guard let bank = accountBank, try bank.enabled(scope) else { return nil }
-        let registered = try bank.snapshot(scope).journals[bankRoute + "|" + file.path]
+        let registered = try bank.journalPairing(scope, route: bankRoute, journal: file)
         guard registered == state.pairingID else { throw AlpacaError.invalid("Account bank admission required for this route and pairing.") }
         return ManagedAccountBank(bank: bank, scope: scope, route: bankRoute)
     }

@@ -34,7 +34,7 @@ import Foundation
     /// Admission scans actual retained journals; callers cannot assert a flat flag.
     static func verifyJournal(_ file: URL, api: AlpacaREST, scope: BankScope, bank: AccountIDBank?, route: String, undispatched: String? = nil) async throws {
         guard FileManager.default.fileExists(atPath: file.path) else {
-            if let bank, try bank.snapshot(scope).journals[route + "|" + file.path] != nil { throw AlpacaError.invalid("Original managed journal is missing; preserve bank for recovery.") }
+            if let bank, try bank.journalPairing(scope, route: route, journal: file) != nil { throw AlpacaError.invalid("Original managed journal is missing; preserve bank for recovery.") }
             return
         }
         let state = try JSONDecoder().decode(IntentState.self, from: Data(contentsOf: file))

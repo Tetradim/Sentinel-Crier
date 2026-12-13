@@ -29,6 +29,37 @@ import XCTest
         XCTAssertEqual(try restarted.snapshot(scope).available, Decimal(300))
         XCTAssertThrowsError(try reserve(restarted, route: "dave", trade: "other", event: "e", qty: 1))
     }
+    func testBuildTwoJournalBindingSurvivesContainerRelocation() throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
+        let oldSupport = scratch.appendingPathComponent("old/Library/Application Support")
+        let newSupport = scratch.appendingPathComponent("new/Library/Application Support")
+        let bank = try AccountIDBank(file: oldSupport.appendingPathComponent("bank.json"))
+        try setup(bank)
+        let cid = try reserve(bank)
+        let journalPath = "SentinelCrier/routes/alice/intent-v1.json"
+        let oldJournal = oldSupport.appendingPathComponent(journalPath)
+        let oldKey = "alice|" + oldJournal.path
+        var oldBank = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: bank.file)) as? [String: Any])
+        var accounts = try XCTUnwrap(oldBank["accounts"] as? [String: [String: Any]])
+        var account = try XCTUnwrap(accounts[scope.key])
+        account["journals"] = [oldKey: "original-pairing"]
+        accounts[scope.key] = account
+        oldBank["accounts"] = accounts
+        try JSONSerialization.data(withJSONObject: oldBank).write(to: bank.file)
+
+        try FileManager.default.createDirectory(at: newSupport.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: oldSupport, to: newSupport)
+        let upgraded = try AccountIDBank(file: newSupport.appendingPathComponent("bank.json"))
+        let newJournal = newSupport.appendingPathComponent(journalPath)
+        XCTAssertEqual(try upgraded.journalPairing(scope, route: "alice", journal: newJournal), "original-pairing")
+        XCTAssertNil(try upgraded.journalPairing(scope, route: "dave", journal: newJournal))
+        XCTAssertThrowsError(try upgraded.register(scope, route: "alice", journal: newJournal, pairing: "different-pairing"))
+        XCTAssertEqual(try upgraded.snapshot(scope).journals, [oldKey: "original-pairing"])
+        try upgraded.register(scope, route: "alice", journal: newJournal, pairing: "original-pairing")
+        XCTAssertEqual(try upgraded.snapshot(scope).journals, ["alice|" + journalPath: "original-pairing"])
+        XCTAssertEqual(try upgraded.order(scope, cid: cid)?.status, "unknown")
+    }
     func testOwnedExitsPendingCancellationAndTombstones() throws {
         let bank = try bank(); try setup(bank)
         let cid = try reserve(bank)

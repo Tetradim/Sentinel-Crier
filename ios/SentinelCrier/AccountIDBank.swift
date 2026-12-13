@@ -116,11 +116,41 @@ struct BankScope: Codable, Equatable {
             let result = try change(&account); state.accounts[scope.key] = account; return result
         }
     }
+    private func journalKeys(_ account: Account, route: String, journal: URL) throws -> (key: String, matches: [String]) {
+        let root = file.deletingLastPathComponent().standardizedFileURL.path + "/"
+        let absolutePath = journal.standardizedFileURL.path
+        guard !route.isEmpty, !route.contains("|"), absolutePath.hasPrefix(root), absolutePath.count > root.count else {
+            throw AlpacaError.invalid("Bank journal must stay in this private profile.")
+        }
+        let prefix = route + "|"
+        let relativePath = String(absolutePath.dropFirst(root.count))
+        let key = prefix + relativePath
+        let supportMarker = "/Library/Application Support/"
+        let matches = account.journals.keys.filter { stored in
+            guard stored.hasPrefix(prefix) else { return false }
+            let path = String(stored.dropFirst(prefix.count))
+            if path == relativePath || path == absolutePath || path == journal.path { return true }
+            guard root.hasSuffix(supportMarker), path.hasPrefix("/"),
+                  let support = path.range(of: supportMarker, options: .backwards) else { return false }
+            return path[support.upperBound...] == relativePath
+        }
+        return (key, matches)
+    }
+    func journalPairing(_ scope: BankScope, route: String, journal: URL) throws -> String? {
+        let account = try snapshot(scope)
+        let (_, matches) = try journalKeys(account, route: route, journal: journal)
+        let pairings = Set(matches.compactMap { account.journals[$0] })
+        guard pairings.count <= 1 else { throw AlpacaError.invalid("Conflicting account-bank journal bindings; preserve them for recovery.") }
+        return pairings.first
+    }
     func register(_ scope: BankScope, route: String, journal: URL, pairing: String) throws {
-        guard journal.standardizedFileURL.path.hasPrefix(file.deletingLastPathComponent().standardizedFileURL.path + "/"), !pairing.isEmpty else { throw AlpacaError.invalid("Bank journal must stay in this private profile.") }
+        guard !pairing.isEmpty else { throw AlpacaError.invalid("Account bank pairing is missing.") }
         try update(scope) { account in
-            let key = route + "|" + journal.path
-            guard account.journals[key] == nil || account.journals[key] == pairing else { throw AlpacaError.invalid("Account bank pairing changed.") }
+            let (key, matches) = try journalKeys(account, route: route, journal: journal)
+            guard matches.allSatisfy({ account.journals[$0] == pairing }) else {
+                throw AlpacaError.invalid("Account bank pairing changed.")
+            }
+            for stored in matches { account.journals.removeValue(forKey: stored) }
             account.journals[key] = pairing
         }
     }
