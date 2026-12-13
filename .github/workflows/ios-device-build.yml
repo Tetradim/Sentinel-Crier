@@ -46,9 +46,11 @@ jobs:
           UPLOAD_TESTFLIGHT: ${{ inputs.upload_testflight }}
         run: |
           set -euo pipefail
-          upload_args=()
-          if [ "$UPLOAD_TESTFLIGHT" = 'true' ]; then upload_args+=(--upload); fi
-          python3 scripts/ios-release.py preflight --method "$EXPORT_METHOD" "${upload_args[@]}"
+          if [ "$UPLOAD_TESTFLIGHT" = 'true' ]; then
+            python3 scripts/ios-release.py preflight --method "$EXPORT_METHOD" --upload
+          else
+            python3 scripts/ios-release.py preflight --method "$EXPORT_METHOD"
+          fi
       - name: Select installed Xcode
         run: bash scripts/select_xcode.sh
       - name: Validate and install signing identity
