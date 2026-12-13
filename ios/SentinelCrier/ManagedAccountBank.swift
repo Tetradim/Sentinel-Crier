@@ -99,14 +99,15 @@ import Foundation
     func reconcile(api: AlpacaREST, undispatched: String? = nil) async throws {
         let account = try bank.snapshot(scope)
         var failures: [String] = []
-        for (key, pairing) in account.journals {
-            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+        let journals: [(route: String, file: URL, pairing: String)]
+        do { journals = try bank.retainedJournals(account) }
+        catch { failures.append(error.localizedDescription); journals = [] }
+        for (route, file, pairing) in journals {
             do {
-                guard parts.count == 2, FileManager.default.fileExists(atPath: parts[1]) else { throw AlpacaError.invalid("Retained bank journal unavailable.") }
-                let file = URL(fileURLWithPath: parts[1])
+                guard FileManager.default.fileExists(atPath: file.path) else { throw AlpacaError.invalid("Retained bank journal unavailable.") }
                 let state = try JSONDecoder().decode(IntentState.self, from: Data(contentsOf: file))
                 guard state.pairingID.isEmpty || state.pairingID == pairing else { throw AlpacaError.invalid("Original pairing evidence changed.") }
-                try await Self.verifyJournal(file, api: api, scope: scope, bank: bank, route: parts[0], undispatched: undispatched)
+                try await Self.verifyJournal(file, api: api, scope: scope, bank: bank, route: route, undispatched: undispatched)
             } catch { failures.append(error.localizedDescription) }
         }
         // Include archived IDs: authoritative late fills must reactivate ownership.

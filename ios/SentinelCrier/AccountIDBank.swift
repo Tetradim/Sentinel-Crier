@@ -116,25 +116,55 @@ struct BankScope: Codable, Equatable {
             let result = try change(&account); state.accounts[scope.key] = account; return result
         }
     }
-    private func journalKeys(_ account: Account, route: String, journal: URL) throws -> (key: String, matches: [String]) {
-        let root = file.deletingLastPathComponent().standardizedFileURL.path + "/"
-        let absolutePath = journal.standardizedFileURL.path
-        guard !route.isEmpty, !route.contains("|"), absolutePath.hasPrefix(root), absolutePath.count > root.count else {
+    private var journalRoot: URL { file.deletingLastPathComponent().standardizedFileURL }
+    private func journalKey(route: String, file: URL) throws -> String {
+        let root = journalRoot.path + "/"
+        let path = file.standardizedFileURL.path
+        guard !route.isEmpty, !route.contains("|"), path.hasPrefix(root), path.count > root.count else {
             throw AlpacaError.invalid("Bank journal must stay in this private profile.")
         }
-        let prefix = route + "|"
-        let relativePath = String(absolutePath.dropFirst(root.count))
-        let key = prefix + relativePath
+        return route + "|" + String(path.dropFirst(root.count))
+    }
+    private func journalLocation(_ stored: String) throws -> (route: String, file: URL) {
+        guard let separator = stored.firstIndex(of: "|"), separator != stored.startIndex else {
+            throw AlpacaError.invalid("Invalid account-bank journal binding.")
+        }
+        let route = String(stored[..<separator])
+        let path = String(stored[stored.index(after: separator)...])
+        let root = journalRoot.path + "/"
         let supportMarker = "/Library/Application Support/"
-        let matches = account.journals.keys.filter { stored in
-            guard stored.hasPrefix(prefix) else { return false }
-            let path = String(stored.dropFirst(prefix.count))
-            if path == relativePath || path == absolutePath || path == journal.path { return true }
-            guard root.hasSuffix(supportMarker), path.hasPrefix("/"),
-                  let support = path.range(of: supportMarker, options: .backwards) else { return false }
-            return path[support.upperBound...] == relativePath
+        let relativePath: String
+        if path.hasPrefix("/") {
+            let absolute = URL(fileURLWithPath: path).standardizedFileURL.path
+            if absolute.hasPrefix(root) { relativePath = String(absolute.dropFirst(root.count)) }
+            else if root.hasSuffix(supportMarker), let support = absolute.range(of: supportMarker, options: .backwards) {
+                relativePath = String(absolute[support.upperBound...])
+            } else { throw AlpacaError.invalid("Retained bank journal is outside the private profile.") }
+        } else { relativePath = path }
+        let file = journalRoot.appendingPathComponent(relativePath).standardizedFileURL
+        _ = try journalKey(route: route, file: file)
+        return (route, file)
+    }
+    private func journalKeys(_ account: Account, route: String, journal: URL) throws -> (key: String, matches: [String]) {
+        let key = try journalKey(route: route, file: journal)
+        let matches = try account.journals.keys.filter { stored in
+            guard stored.hasPrefix(route + "|") else { return false }
+            let location = try journalLocation(stored)
+            return try journalKey(route: location.route, file: location.file) == key
         }
         return (key, matches)
+    }
+    func retainedJournals(_ account: Account) throws -> [(route: String, file: URL, pairing: String)] {
+        var bindings: [String: (route: String, file: URL, pairing: String)] = [:]
+        for (stored, pairing) in account.journals {
+            let location = try journalLocation(stored)
+            let key = try journalKey(route: location.route, file: location.file)
+            guard bindings[key] == nil || bindings[key]?.pairing == pairing else {
+                throw AlpacaError.invalid("Conflicting account-bank journal bindings; preserve them for recovery.")
+            }
+            bindings[key] = (location.route, location.file, pairing)
+        }
+        return Array(bindings.values)
     }
     func journalPairing(_ scope: BankScope, route: String, journal: URL) throws -> String? {
         let account = try snapshot(scope)
