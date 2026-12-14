@@ -9,9 +9,15 @@ final class IntentDiagnosticsTests: XCTestCase {
             DiagnosticStep(at: "2026-01-01T00:00:02Z", stage: "broker_rejected", detail: "broker id"),
             DiagnosticStep(at: "2026-01-01T00:00:03Z", stage: "unknown_private_stage", detail: "private")
         ])
-        let report = BugReport.make(health: [], healthUnavailable: true, records: ["local-id": record])
+        var failures = SupportFailureLog()
+        failures.record(AlpacaError.invalid("secret order message"), prefix: "webull_")
+        failures.record(AlpacaError.http(429))
+        let report = BugReport.make(health: [], healthUnavailable: true, records: ["local-id": record],
+                                    failures: failures.entries)
         XCTAssertTrue(report.contains("broker_rejected\n2026-01-01T00:00:01Z journaled"))
-        for privateValue in ["AAPL", "credential detail", "broker id", "unknown_private_stage", "local-id"] {
+        XCTAssertTrue(report.contains("broker_http_429"))
+        XCTAssertTrue(report.contains("webull_operation_failed"))
+        for privateValue in ["AAPL", "credential detail", "broker id", "unknown_private_stage", "local-id", "secret order message"] {
             XCTAssertFalse(report.contains(privateValue))
         }
         let url = try XCTUnwrap(BugReport.mailto(report))

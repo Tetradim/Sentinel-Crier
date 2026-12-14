@@ -12,7 +12,7 @@ final class AlpacaWorkspace: ObservableObject {
     @Published private(set) var purpose: GuidedPurpose?
     @Published private(set) var readiness = GuidedReadiness()
     let health: NativeHealth
-    private(set) var supportFailures: [(Date, String)] = []
+    private(set) var supportFailures = SupportFailureLog()
     private var healthTicket: NativeHealth.Ticket?
     private var healthBaseScope = ""
     private var legacyHealth = false
@@ -181,10 +181,7 @@ final class AlpacaWorkspace: ObservableObject {
         defer { busy = false }
         do { try await operation() }
         catch {
-            if !(error is CancellationError) {
-                supportFailures.append((Date(), BugReport.failureCode(error)))
-                if supportFailures.count > 12 { supportFailures.removeFirst() }
-            }
+            supportFailures.record(error)
             message = error.localizedDescription
         }
         await reloadJournal()

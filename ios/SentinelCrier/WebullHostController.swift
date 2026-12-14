@@ -49,6 +49,7 @@ struct WebullHostAPI {
     // Navigation can disappear while a network request is in flight. One owner
     // prevents a reopened screen from loading a stale, competing journal copy.
     static let shared = WebullHostController()
+    private(set) static var supportFailures = SupportFailureLog()
     struct Capabilities: Decodable { var available: Bool; var environments: [String]; var stocks: [String]; var options: Bool; var authorization_available: Bool? }
     struct Connection: Decodable { var state: String; var environment: String; var account_id: String? }
     private struct Begin: Decodable { var authorization_url: String; var flow_id: String }
@@ -88,7 +89,11 @@ struct WebullHostAPI {
                 if state.pairingID.isEmpty { try commit { $0.pairingID = pair.fingerprint } }
                 paired = true
             }
-        } catch { blocked = true; message = "Webull recovery blocked: \(error.localizedDescription). Journal retained." }
+        } catch {
+            Self.supportFailures.record(error, prefix: "webull_recovery_")
+            blocked = true
+            message = "Webull recovery blocked: \(error.localizedDescription). Journal retained."
+        }
     }
     private func commit(_ change: (inout WebullHostState) throws -> Void) throws {
         guard !blocked else { throw AlpacaError.invalid("Webull recovery journal is blocked.") }
@@ -125,7 +130,10 @@ struct WebullHostAPI {
             api = candidate; capabilities = caps; connection = value
             authorizationState = authorization?.state
             message = !caps.available ? "Webull authorization service ready; the trading adapter remains unavailable." : value.state == "connected" ? "Webull \(environment) connected. Receiver route: Alpaca PAPER." : "Official Webull authorization required; approval may be pending."
-        } catch { message = error.localizedDescription }
+        } catch {
+            Self.supportFailures.record(error, prefix: "webull_connect_")
+            message = error.localizedDescription
+        }
     }
     func authorize(environment: String, customer: CustomerSession?) async -> URL? {
         guard !busy, let api else { return nil }; busy = true; defer { busy = false }
@@ -186,7 +194,10 @@ struct WebullHostAPI {
             Task { await self.publish() }
             try await submit(id, customer: customer)
             message = "Confirmed instruction journaled. Reconcile source and paper receiver independently."
-        } catch { message = error.localizedDescription }
+        } catch {
+            Self.supportFailures.record(error, prefix: "webull_order_")
+            message = error.localizedDescription
+        }
     }
     private func submit(_ id: String, customer: CustomerSession) async throws {
         guard active, let api, let trade = state.trades[id], let order = trade.orders.last, connection?.state == "connected", connection?.account_id == trade.account, connection?.environment == trade.environment else { throw AlpacaError.invalid("Source session changed; unknown journal retained for GET recovery.") }
@@ -224,7 +235,10 @@ struct WebullHostAPI {
                 for id in state.trades.keys.sorted() { try await reconcileTrade(id, customer: customer) }
             }
             message = "Source receipts reconciled; no order was resubmitted."
-        } catch { message = "Reconciliation pending: \(error.localizedDescription)" }
+        } catch {
+            Self.supportFailures.record(error, prefix: "webull_reconcile_")
+            message = "Reconciliation pending: \(error.localizedDescription)"
+        }
         await publish()
     }
     private func cancelSource(_ id: String, customer: CustomerSession) async throws {
@@ -308,6 +322,9 @@ struct WebullHostAPI {
                 guard let http = response as? HTTPURLResponse, http.url == request.url, (200..<300).contains(http.statusCode) else { throw AlpacaError.invalid("Paper relay refused the queued revision; outbox retained in sequence order.") }
                 try commit { $0.outgoing.removeAll { $0.event_id == event.event_id } }
             }
-        } catch { message = "Paper receiver outbox pending: \(error.localizedDescription)" }
+        } catch {
+            Self.supportFailures.record(error, prefix: "webull_outbox_")
+            message = "Paper receiver outbox pending: \(error.localizedDescription)"
+        }
     }
 }

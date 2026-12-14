@@ -19,8 +19,10 @@ struct FeatureTutorialView: View {
                     tutorialSection("Pause and recover", "Pause new follower entries or tap Stop all to stop this device. Putting the host app in the background can stop it from sending. Broker-accepted orders can remain working. Check Positions and Orders against your broker before resuming.")
                     Button("Report a Bug") {
                         mailUnavailable = false
+                        let webullFailures = model.legacyRoute ? WebullHostController.supportFailures.entries : []
                         report = BugReport.make(health: model.health.snapshot(), healthUnavailable: model.health.unavailable,
-                                                records: model.intent?.state.diagnostics ?? [:], failures: model.supportFailures)
+                                                records: model.intent?.state.diagnostics ?? [:],
+                                                failures: model.supportFailures.entries + webullFailures)
                     }
                     if let report {
                         Text("Review the diagnostics before opening your email draft.").font(.footnote)
@@ -57,6 +59,16 @@ struct FeatureTutorialView: View {
                 .foregroundStyle(CrierPalette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SupportFailureLog {
+    private(set) var entries: [(Date, String)] = []
+
+    mutating func record(_ error: Error, prefix: String = "") {
+        guard !(error is CancellationError) else { return }
+        entries.append((Date(), prefix + BugReport.failureCode(error)))
+        if entries.count > 12 { entries.removeFirst() }
     }
 }
 
