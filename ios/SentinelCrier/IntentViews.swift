@@ -181,7 +181,7 @@ struct IntentSettingsView: View {
                     Text("Close tracked local units").tag("close_tracked")
                 }
                 Text("Proportional exits use the sum of distinct source exit instructions against the last source entry target. They do not establish source fills and can differ when brokers fill or reject differently. Close tracked explicitly closes all tracked local units.").font(.caption)
-                Toggle("Cancel timed entry remainder", isOn: $timed)
+                Toggle("Use a custom entry timeout", isOn: $timed)
                 if timed { Stepper("Entry timer: \(timeout)s", value: $timeout, in: 1...86400) }
                 Text("Timed buys cancel on restart/reconnect after reconciliation; racing fills remain holdings. Suspension or network loss can delay cancellation. Policies require a verified USD account and standard US instruments.").font(.caption)
             }

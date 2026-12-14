@@ -111,6 +111,66 @@ private final class WebullHostHTTPStub: URLProtocol {
 }
 
 final class WebullHostTransportTests: XCTestCase {
+    @MainActor func testRevisionKeepsOriginalOnCancelRefusalAndReportsRejectedNewOrder() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory); WebullHostHTTPStub.handler = nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WebullHostHTTPStub.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let pairing = IntentPairing(url: URL(string: "https://relay.test")!, token: String(repeating: "a", count: 43), environment: .paper, role: "host")
+        var customer = CustomerSession(access_token: "customer", refresh_token: "refresh", expires_in: 3600, token_type: "bearer", user: .init(id: UUID().uuidString.lowercased()))
+        customer.expiresAt = Date().addingTimeInterval(3600)
+        customer.serviceURL = "https://abcdefghijklmnopqrst.supabase.co/functions/v1/crier-oauth"
+        let lock = NSLock()
+        var posts = 0
+        var acceptCancel = false
+        var originalCanceled = false
+        WebullHostHTTPStub.handler = { stub in
+            lock.lock(); defer { lock.unlock() }
+            let path = stub.request.url!.path
+            switch path {
+            case "/v1/capabilities":
+                stub.send(["available": true, "environments": ["sandbox"], "stocks": [], "options": true])
+            case "/v1/connection":
+                stub.send(["state": "connected", "environment": "sandbox", "account_id": "webull-test"])
+            case "/v1/orders":
+                posts += 1
+                let cid = stub.jsonBody()["client_order_id"] as? String ?? ""
+                if posts == 1 {
+                    stub.send(["client_order_id": cid, "broker_order_id": "original", "status": "accepted", "filled_quantity": 0])
+                } else {
+                    XCTAssertTrue(originalCanceled)
+                    stub.send(["client_order_id": cid, "status": "rejected", "filled_quantity": 0])
+                }
+            case "/api/sync/events":
+                stub.send(["ok": true])
+            default:
+                let parts = path.split(separator: "/")
+                if parts.last == "cancel" {
+                    guard acceptCancel else { stub.send([:], status: 422); return }
+                    originalCanceled = true
+                }
+                stub.send(["client_order_id": String(parts[2]), "broker_order_id": "original",
+                           "status": originalCanceled ? "canceled" : "accepted", "filled_quantity": 0])
+            }
+        }
+        let host = WebullHostController(file: directory.appendingPathComponent("journal.json"), session: session, pairing: pairing, loadPairing: false)
+        host.setActive(true)
+        await host.connect(service: "https://webull.test", environment: "sandbox", customer: customer)
+        await host.confirm(symbol: "SPY261218P00590000", asset: "option", quantity: 1, price: "0.10", environment: "sandbox", acknowledged: true, customer: customer)
+        let id = try XCTUnwrap(host.state.trades.keys.first)
+        await host.revise(id, quantity: 2, price: "0.11", acknowledged: true, customer: customer)
+        XCTAssertEqual(host.state.trades[id]?.orders.map(\.status), ["accepted"])
+        XCTAssertEqual(host.state.trades[id]?.orders.first?.price, "0.10")
+        XCTAssertEqual(host.state.history.map(\.action), ["enter"])
+        lock.lock(); acceptCancel = true; lock.unlock()
+        await host.revise(id, quantity: 2, price: "0.11", acknowledged: true, customer: customer)
+        XCTAssertEqual(host.state.trades[id]?.orders.map(\.status), ["canceled", "rejected"])
+        XCTAssertEqual(host.state.history.map(\.action), ["enter", "replace", "cancel"])
+        lock.lock(); let submissions = posts; lock.unlock()
+        XCTAssertEqual(submissions, 2)
+    }
+
     @MainActor func testPublishesWhileSourcePOSTStillPendingAndRestartNeverReposts() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory); WebullHostHTTPStub.handler = nil }

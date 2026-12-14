@@ -192,7 +192,9 @@ def test_phase5_exact_option_before_host_fill_and_duplicate_delivery(rig):
     with rig.follower.db() as db:
         db.execute('DELETE FROM cursors')
     rig.pump(rig.follower, 'receive_loop')
-    assert rig.follower.engine.tick()[0]['state'] == 'working'
+    assert rig.follower.engine.tick()[0]['state'] == 'cancel_pending'
+    assert len(rig.follower_api.cancels) == 1
+    assert rig.follower.engine.tick()[0]['state'] == 'invalidated'
     assert len(rig.follower_api.posts) == 1
     with rig.follower.engine._db() as db:
         assert db.execute('SELECT count(*) FROM intent_events').fetchone()[0] == 1
