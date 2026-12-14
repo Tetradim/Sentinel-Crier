@@ -42,6 +42,7 @@ class MainActivity:Activity(),RouteOwner {
  private lateinit var panel:LinearLayout
  private lateinit var status:TextView
  private lateinit var journal:Journal
+ private val supportFailures=BugReport.Failures()
  private inner class ChoicePicker(private val label:String, private val choices:SetupChoiceSet, saved:String) {
   val view=Spinner(this@MainActivity)
   private lateinit var selection:SetupSelection
@@ -62,8 +63,12 @@ class MainActivity:Activity(),RouteOwner {
   val input=EditText(this).apply { id=android.view.View.generateViewId(); hint=label; setText(value); if(secret) inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
   panel.addView(TextView(this).apply { text=label; labelFor=input.id }); panel.addView(input); return input
  }
- private fun button(label:String,action:()->Unit):Button = Button(this).apply { text=label; setOnClickListener { try { action() } catch(e:Exception) { status.text=e.message } }; panel.addView(this) }
- private fun background(action:()->String) { val lifecycle=lifecycleRevision; val setupRevision=guided?.revision(); io.submit { if(isDestroyed || routeId!=(getSharedPreferences("route-selection",MODE_PRIVATE).getString("id",null) ?: routeId) || (guided!=null && (!foreground || lifecycle!=lifecycleRevision || setupRevision!=guided?.revision()))) { runOnUiThread { alertsPolling=false }; return@submit }; val message=try { action() } catch(e:Exception) { e.message ?: "Operation failed" }; runOnUiThread { status.text=message } } }
+ private fun button(label:String,action:()->Unit):Button = Button(this).apply { text=label; setOnClickListener { try { action() } catch(e:Exception) { status.text=reportableFailure(e) } }; panel.addView(this) }
+ private fun background(action:()->String) { val lifecycle=lifecycleRevision; val setupRevision=guided?.revision(); io.submit { if(isDestroyed || routeId!=(getSharedPreferences("route-selection",MODE_PRIVATE).getString("id",null) ?: routeId) || (guided!=null && (!foreground || lifecycle!=lifecycleRevision || setupRevision!=guided?.revision()))) { runOnUiThread { alertsPolling=false }; return@submit }; val message=try { action() } catch(e:Exception) { reportableFailure(e) }; runOnUiThread { status.text=message } } }
+ private fun reportableFailure(error:Exception):String {
+  supportFailures.record(error)
+  return error.message ?: "Operation failed"
+ }
  override fun onCreate(state:Bundle?) {
   super.onCreate(state); journal=Journal(this)
   shell=BrokerageShell(this,Vault(this).read(),
@@ -78,7 +83,7 @@ class MainActivity:Activity(),RouteOwner {
   panel.addView(TextView(this).apply { text="Crier · native intent mirroring"; textSize=24f })
   panel.addView(TextView(this).apply { text="Keep Crier running for mirroring. Android can suspend or stop background syncing; reopen to reconcile and resume. A running worker does not establish current broker or connection health." })
   status=TextView(this).apply { text="${if(Vault(this@MainActivity).read().has("account")) "Saved setup; reconnect and reconcile before new work. Current connection health is not verified here." else "Connection not ready. Choose Host or Receive, then save and verify your account."}\n${journal.meta("status").ifBlank { "Paused until enabled. Use paper credentials for testing." }}"; panel.addView(this) }
-  button(getString(R.string.feature_tutorial_open)) { FeatureTutorial.show(this) }
+  button(getString(R.string.feature_tutorial_open)) { FeatureTutorial.show(this,onReport=::reportBug) }
   button("Stop all connections") { SyncService.stopRequests(); status.text="Stopping all connections; wait for workers to drain. Existing broker orders remain active." }
   button("Select connection / account") {
    val profiles=Vault(this).profiles()
@@ -308,6 +313,22 @@ class MainActivity:Activity(),RouteOwner {
     routeId==(getSharedPreferences("route-selection",MODE_PRIVATE).getString("id",null) ?: routeId) &&
     Settings.sameIdentity(config,Vault(this).read()) },
    message={ status.text=it }).show()
+ }
+ private fun reportBug() {
+  val ledger=AppHealth.ledger(applicationContext)
+  val scope=ledger.context(if(journey=="alerts") "alerts" else if(journey in setOf("trade","follow")) "intent" else "connection")
+  val activeJournal=journal
+  val health=ledger.snapshot(scope)
+  val unavailable=ledger.unavailable
+  val info=packageManager.getPackageInfo(packageName,0)
+  @Suppress("DEPRECATION")
+  val build=if(android.os.Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()
+  val version="${info.versionName ?: "unknown"} ($build)"
+  io.submit {
+   val stages=runCatching { activeJournal.recentSupportStages() }.getOrNull()
+   val report=BugReport.make(version,health,unavailable,stages,supportFailures.snapshot())
+   runOnUiThread { if(!isDestroyed && !isFinishing) BugReport.preview(this,report) }
+  }
  }
  private fun showHealth() {
   HealthDialog.show(this,AppHealth.ledger(applicationContext),if(journey=="alerts") "alerts" else if(journey in setOf("trade","follow")) "intent" else "connection",visible={foreground}) { action ->

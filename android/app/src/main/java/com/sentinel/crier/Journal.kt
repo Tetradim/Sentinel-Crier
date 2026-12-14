@@ -37,6 +37,10 @@ class Journal(private val contextForPolicy: Context,name:String=Settings.journal
  @Synchronized override fun diagnostic(id:String,stage:String,detail:String) { runCatching { val key="timeline:$id:$stage"; if(meta(key)!=detail) { evidence(id,stage,detail); setMeta(key,detail) } } }
  @Synchronized fun diagnosticEvents():List<JSONObject> = readableDatabase.rawQuery("SELECT payload FROM events ORDER BY rowid DESC LIMIT 200",null).use { c -> buildList { while(c.moveToNext()) add(JSONObject(c.getString(0))) } }
  @Synchronized fun timeline(id:String):org.json.JSONArray = readableDatabase.rawQuery("SELECT at,stage,detail FROM diagnostics WHERE event=? ORDER BY rowid",arrayOf(id)).use { c -> org.json.JSONArray().also { a -> while(c.moveToNext()) a.put(JSONObject().put("at",c.getString(0)).put("stage",c.getString(1)).put("detail",c.getString(2))) } }
+ @Synchronized fun recentSupportStages():List<Pair<String,String>> =
+  readableDatabase.rawQuery("SELECT at,stage FROM diagnostics ORDER BY rowid DESC LIMIT 60",null).use { cursor ->
+   buildList { while(cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) }
+  }
  private fun orderEvidence(client:String,stage:String,detail:String) { runCatching { readableDatabase.rawQuery("SELECT e.id FROM events e JOIN orders o ON e.trade=o.trade AND e.seq=o.seq WHERE o.client=?",arrayOf(client)).use { if(it.moveToFirst()) evidence(it.getString(0),stage,detail) } } }
  @Synchronized override fun meta(key: String): String = readableDatabase.rawQuery("SELECT v FROM meta WHERE k=?",arrayOf(key)).use { if(it.moveToFirst()) it.getString(0) else "" }
  @Synchronized override fun setMeta(key: String,value: String) { writableDatabase.execSQL("INSERT OR REPLACE INTO meta VALUES(?,?)",arrayOf(key,value)) }

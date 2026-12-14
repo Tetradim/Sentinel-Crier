@@ -15,12 +15,13 @@ internal object FeatureTutorial {
   return true
  }
 
- fun show(activity:Activity,afterDismiss:()->Unit={}) {
-  AlertDialog.Builder(activity)
+ fun show(activity:Activity,afterDismiss:()->Unit={},onReport:(()->Unit)?=null) {
+  val dialog = AlertDialog.Builder(activity)
    .setTitle(R.string.feature_tutorial_title)
    .setMessage(activity.getText(R.string.feature_tutorial_message))
    .setPositiveButton(R.string.feature_tutorial_done,null)
    .setOnDismissListener { afterDismiss() }
-   .show()
+  if(onReport!=null) dialog.setNeutralButton("Report a Bug") { _,_ -> onReport() }
+  dialog.show()
  }
 }

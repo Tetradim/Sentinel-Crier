@@ -69,7 +69,7 @@ struct CrierCommandCenter: View {
             case .accountBank:
                 AccountIDBankView(routes: routes)
             case .featureTutorial:
-                FeatureTutorialView()
+                FeatureTutorialView(model: model)
                     .onAppear { featureTutorialSeen = true }
             }
         }

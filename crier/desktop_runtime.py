@@ -519,6 +519,17 @@ class DesktopSession:
         if not self.error_log: raise ValueError('Technical logging is unavailable in this session.')
         return await asyncio.to_thread(self.error_log.export,path)
 
+    async def support_report(self, runtime_log=None):
+        from .customer_support import support_report
+        entries = []
+        incomplete = False
+        for log in (self.error_log, runtime_log):
+            if log is None:
+                continue
+            try: entries.extend(await asyncio.to_thread(log.recent_support_entries))
+            except (OSError, RuntimeError): incomplete = True
+        return support_report(sorted(entries, reverse=True)[:12], incomplete=incomplete)
+
     def settings(self, settings, *, reviewed=None):
         if not self.device or self.closing or self.auth_closing:
             raise ValueError('Connect first.')
@@ -581,6 +592,8 @@ class DesktopWorker:
 
     def call(self, method, *args, **kwargs) -> Future:
         identity = self.connections.selected
+        if method == 'support_report':
+            kwargs = {**kwargs, 'runtime_log': self.error_log}
         async def invoke():
             try:
                 return await self.connections.invoke(identity, method, *args, **kwargs)

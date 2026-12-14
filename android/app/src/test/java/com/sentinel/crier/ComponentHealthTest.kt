@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComponentHealthTest {
+ @Test fun bugReportIncludesFreshDiagnosticsWithoutRawErrors() {
+  val failures = BugReport.Failures()
+  failures.record(IllegalArgumentException("secret failure message"))
+  val report = BugReport.make("0.5.3 (9)", emptyList(), false,
+   listOf("2026-01-01T00:00:00Z" to "broker_reconciled",
+          "2026-01-01T00:00:01Z" to "private-stage",
+          "not a timestamp" to "sender"), failures.snapshot())
+  assertTrue(report.contains("broker_reconciled"))
+  assertTrue(report.contains("operation_failed"))
+  for(value in listOf("secret failure message", "private-stage", "not a timestamp")) {
+   assertFalse(report.contains(value))
+  }
+ }
  private class Memory { var raw=JSONObject(); fun ledger(clock:Clock)=ComponentHealth({JSONObject(raw.toString())},{raw=JSONObject(it.toString())},{clock.wall},{clock.mono}) }
  private class Clock { var wall=1000000L; var mono=1000L; fun advance(ms:Long) { wall+=ms; mono+=ms } }
  @Test fun restartAndReconnectPreserveHistoryButNotReadiness() {

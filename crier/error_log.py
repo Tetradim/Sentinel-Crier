@@ -160,13 +160,8 @@ class ErrorLog:
         if self._thread: self._thread.join(timeout=2)
         return not self._thread or not self._thread.is_alive()
 
-    def export(self, target):
-        target = Path(target)
-        if target.exists(): raise FileExistsError('Choose a new support archive filename')
-        if target.suffix.lower() != '.zip': raise ValueError('Support archive must be ZIP')
+    def _snapshot(self):
         if not self.flush(): raise RuntimeError('Diagnostic writer unavailable or still busy; retry export later')
-        try: app_version = version('sentinel-crier')
-        except PackageNotFoundError: app_version = 'unknown'
         records = []; skipped = 0
         for suffix in reversed([''] + ['.'+str(n) for n in range(1,self.backups+1)]):
             path = self.folder/('error-log.jsonl'+suffix)
@@ -181,6 +176,24 @@ class ErrorLog:
                 except (ValueError, UnicodeError): record = None
                 if record is None: skipped += 1
                 else: records.append(record)
+        return records, skipped
+
+    def recent_support_entries(self):
+        records, _ = self._snapshot()
+        latest = sorted(records, key=lambda row: datetime.fromisoformat(row['timestamp']))[-12:]
+        return [
+            f"{datetime.fromisoformat(row['timestamp']).astimezone(timezone.utc):%Y-%m-%d %H:%M:%SZ} "
+            f"{row['level']} {row['code'][:48]} {row.get('exception_type', '')[:32]}".rstrip()
+            for row in reversed(latest)
+        ]
+
+    def export(self, target):
+        target = Path(target)
+        if target.exists(): raise FileExistsError('Choose a new support archive filename')
+        if target.suffix.lower() != '.zip': raise ValueError('Support archive must be ZIP')
+        records, skipped = self._snapshot()
+        try: app_version = version('sentinel-crier')
+        except PackageNotFoundError: app_version = 'unknown'
         manifest = dict(schema=1, application='Sentinel Crier', version=app_version, platform=platform.system(),
                         python=platform.python_version(), exported_at=datetime.now(timezone.utc).isoformat(),
                         logging=self.status(), skipped_records=skipped, includes_credentials=False,

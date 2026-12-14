@@ -300,8 +300,44 @@ class DesktopApp:
         ttk.Label(frame,text='Platform: '+details['platform']+'\nSource: '+details['source'],wraplength=550).pack(anchor='w',pady=10)
         ttk.Label(frame,text='Export a sanitized technical support bundle, review it, then share it through the support page. Do not post API keys, pairing invitations or raw account databases. Nothing is uploaded automatically.',wraplength=550).pack(anchor='w',pady=8)
         ttk.Button(frame,text='Export support bundle…',command=self.save_support_bundle).pack(anchor='w',pady=5)
+        ttk.Button(frame,text='Report a Bug…',command=lambda:self.submit('support_report',callback=self.preview_support_report)).pack(anchor='w',pady=5)
         ttk.Button(frame,text='Open support page',command=lambda:webbrowser.open(details['url'])).pack(anchor='w',pady=5)
         ttk.Button(frame,text='Close',command=window.destroy).pack(anchor='e',pady=8)
+
+    def preview_support_report(self, report):
+        from .customer_support import SUPPORT_EMAIL, support_mailto
+        import os
+        window = tk.Toplevel(self.root)
+        window.title('Report a Bug')
+        window.transient(self.root)
+        frame = ttk.Frame(window, padding=16)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text=f'To {SUPPORT_EMAIL} · Review the report before opening email.').pack(anchor='w')
+        editor = ttk.Frame(frame)
+        editor.pack(fill='both', expand=True, pady=8)
+        body = tk.Text(editor, wrap='word', width=74, height=19)
+        scroll = ttk.Scrollbar(editor, orient='vertical', command=body.yview)
+        body.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        body.pack(side='left', fill='both', expand=True)
+        body.insert('1.0', report)
+
+        def copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(body.get('1.0', 'end-1c'))
+
+        def compose():
+            url = support_mailto(body.get('1.0', 'end-1c'))
+            try:
+                if len(url) <= 1900:
+                    os.startfile(url)
+                    return
+            except (AttributeError, OSError):
+                pass
+            messagebox.showinfo('Email Support', f'Use Copy Report, then paste it into an email to {SUPPORT_EMAIL}.', parent=window)
+
+        ttk.Button(frame, text='Copy Report', command=copy).pack(side='left')
+        ttk.Button(frame, text='Open Email Draft', command=compose).pack(side='right')
 
     def show_first_tutorial(self, event):
         if event.widget is self.root and self.tutorial_window is None:

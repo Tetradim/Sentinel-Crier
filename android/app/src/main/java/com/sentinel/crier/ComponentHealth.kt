@@ -17,7 +17,7 @@ class ComponentHealth(private val read:()->JSONObject={JSONObject()},private val
  companion object {
   val labels=linkedMapOf("broker" to "Broker account","fills" to "Fill monitoring","relay_send" to "Trade sharing","relay_receive" to "Trade receiving","execution" to "Execution worker","discord" to "Discord delivery")
   private val ttl=mapOf("broker" to 60000L,"fills" to 45000L,"relay_send" to 60000L,"relay_receive" to 60000L,"execution" to 15000L,"discord" to 60000L)
-  private val reasons=setOf("verified","checked","delivered","no_work","connection_failed","authentication_failed","rejected","uncertain","rate_limited","invalid_events","reconciliation_required","customer_required","waiting_retry")
+  internal val reasons=setOf("verified","checked","delivered","no_work","connection_failed","authentication_failed","rejected","uncertain","rate_limited","invalid_events","reconciliation_required","customer_required","waiting_retry")
   fun scope(config:JSONObject,journey:String):String {
    val fields=listOf("environment","account","url","token","role","discordWebhook","oauthOwner","oauthService","discordOAuthOwner","discordOAuthService")
    val identity=org.json.JSONArray().put(journey); fields.forEach { identity.put(config.optString(it)) }

@@ -1,6 +1,24 @@
 import XCTest
 @testable import SentinelCrier
 final class IntentDiagnosticsTests: XCTestCase {
+    func testBugReportIncludesOnlyRecentLocalDiagnosticStages() throws {
+        let event = IntentEvent.make(trade: UUID().uuidString.lowercased(), sequence: 1, action: "enter",
+                                     environment: .paper, symbol: "AAPL", asset: "stock", quantity: 1, price: "1")
+        let record = IntentDiagnosticRecord(event: event, observation: observation(), timeline: [
+            DiagnosticStep(at: "2026-01-01T00:00:01Z", stage: "journaled", detail: "credential detail"),
+            DiagnosticStep(at: "2026-01-01T00:00:02Z", stage: "broker_rejected", detail: "broker id"),
+            DiagnosticStep(at: "2026-01-01T00:00:03Z", stage: "unknown_private_stage", detail: "private")
+        ])
+        let report = BugReport.make(health: [], healthUnavailable: true, records: ["local-id": record])
+        XCTAssertTrue(report.contains("broker_rejected\n2026-01-01T00:00:01Z journaled"))
+        for privateValue in ["AAPL", "credential detail", "broker id", "unknown_private_stage", "local-id"] {
+            XCTAssertFalse(report.contains(privateValue))
+        }
+        let url = try XCTUnwrap(BugReport.mailto(report))
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(parts.path, "signallab@signalforgelab.com")
+        XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "body" })?.value, report)
+    }
     private func observation() -> DiagnosticObservation {
         DiagnosticObservation(stage: "sender", observed_at: "2026-01-01T00:00:01Z", clock_offset_ms: 100, clock_uncertainty_ms: 10, clock_sampled_at: "2026-01-01T00:00:00Z", quote: DiagnosticQuote(source: "alpaca:opra", quote_timestamp: "2026-01-01T00:00:01.200Z", bid: "1.20", ask: "1.25", last: nil))
     }

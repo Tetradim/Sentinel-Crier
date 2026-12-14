@@ -5,6 +5,25 @@ import zipfile
 from uuid import uuid4
 
 from crier.error_log import ErrorLog, emit_error, read_build_info
+from crier.customer_support import SUPPORT_EMAIL, support_mailto, support_report
+from urllib.parse import parse_qs, urlsplit
+
+
+def test_mail_draft_uses_current_sanitized_events(tmp_path):
+    log = ErrorLog(tmp_path / 'logs')
+    try:
+        for index in range(15):
+            log.event(f'operation.event_{index}')
+        log.error('broker.failed', RuntimeError('private token'), token='private token')
+        report = support_report(log.recent_support_entries())
+        assert report.index('broker.failed') < report.index('operation.event_14')
+        assert 'operation.event_0\n' not in report
+        assert 'private token' not in report
+        url = urlsplit(support_mailto(report + '\nDescription with & and ?'))
+        assert url.scheme == 'mailto' and url.path == SUPPORT_EMAIL
+        assert parse_qs(url.query)['body'] == [report + '\nDescription with & and ?']
+    finally:
+        log.close()
 
 
 def test_secret_messages_and_unknown_context_never_enter_logs_or_bundle(tmp_path):
@@ -91,6 +110,8 @@ def test_desktop_support_export_works_disconnected_and_shutdown_drains_logger(tm
         try:
             assert session.status()['technical_logging']['available']
             emit_error(log,'desktop.test_failure',ValueError('SECRET_KEY'))
+            report = await session.support_report()
+            assert 'desktop.test_failure' in report and 'SECRET_KEY' not in report
             output=await session.support_bundle(tmp_path/'support.zip')
             assert output.endswith('support.zip')
             assert session.broker is None
