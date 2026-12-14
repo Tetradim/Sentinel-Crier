@@ -58,6 +58,7 @@ struct IntentEvent: Codable, Equatable {
 }
 // Local follower policies are never part of the source wire envelope.
 struct IntentExecutionPolicy: Codable, Equatable {
+    static let defaultOptionEntryTimeout = 12
     var version = 1; var mode = "source"
     var fixed_quantity: Int?; var ratio_bps: Int?; var budget: String?
     var max_source_quantity = 1000; var max_local_quantity = 1000
@@ -458,7 +459,8 @@ extension IntentState {
                 guard let snapshot = trade.policySnapshot else { throw AlpacaError.invalid("Policy snapshot missing; preserve journal for recovery.") }
                 try snapshot.validate(event: event)
                 if snapshot.legacy {
-                    guard trade.policyBinding == nil, trade.entryPlans == nil, trade.entryClosed == nil else { throw AlpacaError.invalid("Legacy trade contains advanced policy evidence.") }
+                    let defaultOptionTimeout = event.asset == "option" && pairingRole == "follower" && trade.entryClosed == true
+                    guard trade.policyBinding == nil, trade.entryPlans == nil, trade.entryClosed == nil || defaultOptionTimeout else { throw AlpacaError.invalid("Legacy trade contains advanced policy evidence.") }
                 }
                 for (revision, plan) in (trade.entryPlans ?? [:]) {
                     try plan.validate()

@@ -104,17 +104,21 @@ import Foundation
         if let api, let managed = try managedBank(api), try managed.bank.order(managed.scope, cid: order.client_order_id) != nil { try managed.bank.observe(managed.scope, order) }
         access.brokerObserved(id, IntentDiagnosticRecord.timestamp())
         let uptime = monotonic(); let session = timerSession
+        let wasClosed = state.trades[id]?.entryClosed == true
         try commit { state in
             let prior = state.trades[id]!.mutations[index]
             state.trades[id]!.mutations[index].order = order
-            guard !state.trades[id]!.mutations[index].sell, !terminal(order),
-                  let seconds = state.trades[id]!.policySnapshot?.policy?.entry_timeout_seconds else { return }
+            let trade = state.trades[id]!
+            let defaultTimeout = pair?.role == "follower" && trade.desired?.asset == "option"
+                ? IntentExecutionPolicy.defaultOptionEntryTimeout : nil
+            guard !trade.mutations[index].sell, !terminal(order), order.status != "pending_new",
+                  let seconds = trade.policySnapshot?.policy?.entry_timeout_seconds ?? defaultTimeout else { return }
             let mutation = state.trades[id]!.mutations[index]
             if let acknowledged = mutation.acknowledgedSession {
                 if acknowledged != session || mutation.acknowledgedUptime.map({ uptime < $0 || uptime - $0 >= Double(seconds) }) != false {
                     state.trades[id]!.entryClosed = true
                 }
-            } else if prior.order != nil && prior.brokerResponseSession != session {
+            } else if prior.order != nil && prior.order?.status != "pending_new" && prior.brokerResponseSession != session {
                 // A previously known live order with absent acknowledgement evidence cannot get a renewed timer.
                 state.trades[id]!.entryClosed = true
             } else {
@@ -122,6 +126,9 @@ import Foundation
                 state.trades[id]!.mutations[index].acknowledgedSession = session
                 state.trades[id]!.mutations[index].acknowledgedUptime = uptime
             }
+        }
+        if !wasClosed, let trade = state.trades[id], trade.entryClosed == true, let event = trade.desired {
+            diagnosticStep(event.event_id, "entry_timed_out", "Working buy remainder is due for cancellation.")
         }
     }
     private func requiresCancellation(_ trade: IntentTrade, mutation: IntentMutation) -> Bool {

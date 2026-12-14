@@ -5,6 +5,7 @@ import java.math.RoundingMode
 
 /** Pure arithmetic and durable, credential-free follower policy records. */
 object LivePolicy {
+ const val DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS = 12
  private val fields=setOf("version","mode","fixed_quantity","ratio_bps","budget","max_source_quantity","max_local_quantity","max_entry_notional","exit_mode","entry_timeout_seconds")
  fun validate(p:JSONObject):JSONObject {
   require(p.keys().asSequence().all { it in fields }) { "Unknown execution policy field" }

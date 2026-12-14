@@ -48,11 +48,18 @@ class OrderReconciler(
    OrderObservation.validate(remote,o.client,e.getString("symbol"),o.side,journal.meta("quantity:${o.client}").toIntOrNull(),o.filled,o.broker)
    val snapshot=journal.policy(e.getString("trade_id"))
    var timer:String?=null
-   if(!snapshot.getBoolean("legacy") && o.side=="buy" && !snapshot.getJSONObject("policy").isNull("entry_timeout_seconds") && remote.getString("status") !in terminal) {
+   val configuredSeconds=snapshot.optJSONObject("policy")?.optInt("entry_timeout_seconds",0) ?: 0
+   val seconds=if(configuredSeconds>0) configuredSeconds else if(config.optString("role")=="follower" && e.getString("asset")=="option") LivePolicy.DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS else 0
+   val status=remote.getString("status")
+   if(seconds>0 && o.side=="buy" && status !in terminal && status!="pending_new") {
     val key="timer:${o.client}"; val old=journal.meta(key)
     val acknowledged=if(old.isBlank()) JSONObject().put("session",timerSession).put("mono",monotonic()) else JSONObject(old)
     val elapsed=monotonic()-acknowledged.getLong("mono")
-    if((old.isBlank() && o.broker.isNotBlank() && o.client !in submittedHere) || acknowledged.getString("session")!=timerSession || elapsed<0 || elapsed>=snapshot.getJSONObject("policy").getInt("entry_timeout_seconds")*1000L) journal.setMeta("entry_closed:${e.getString("trade_id")}","true")
+    if((old.isBlank() && o.broker.isNotBlank() && o.state!="pending_new" && o.client !in submittedHere) ||
+       acknowledged.getString("session")!=timerSession || elapsed<0 || elapsed>=seconds*1000L) {
+     journal.setMeta("entry_closed:${e.getString("trade_id")}","true")
+     journal.diagnostic(e.getString("event_id"),"entry_timed_out","Working buy remainder is due for cancellation.")
+    }
     timer=acknowledged.toString()
    }
    journal.updateObserved(o.client,remote,timer)

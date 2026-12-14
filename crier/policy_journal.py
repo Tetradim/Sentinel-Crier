@@ -3,7 +3,8 @@ from dataclasses import asdict
 from decimal import Decimal
 import json
 import math
-from .execution_policy import ExecutionPolicy, validate_metadata, entry_target, source_exit_fraction, final_limit, exact_cost
+from .execution_policy import (DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS, ExecutionPolicy, validate_metadata,
+                               entry_target, source_exit_fraction, final_limit, exact_cost)
 
 
 class PolicyJournal:
@@ -86,13 +87,20 @@ class PolicyJournal:
                 evidence.update(ack_session='missing-prior-ack' if prior_ack else self.policy_session,ack_monotonic=now)
         db.execute('INSERT OR REPLACE INTO intent_policy_evidence VALUES (?,?)',(order['cid'],json.dumps(evidence,sort_keys=True)))
 
-    def timed_entry_closed(self, tid, snapshot, orders):
-        if not snapshot: return False
-        seconds=snapshot['policy']['entry_timeout_seconds']
+    def timed_entry_closed(self, event, snapshot, orders):
+        tid=event['trade_id']
+        seconds=snapshot['policy']['entry_timeout_seconds'] if snapshot else None
+        default_option_timeout=self.role=='follower' and event['asset']=='option'
+        if seconds is None and default_option_timeout:
+            seconds=DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS
         if not seconds: return False
-        closed=snapshot['entry_closed']
         now=self.monotonic()
         with self._db() as db:
+            if snapshot:
+                closed=snapshot['entry_closed']
+            else:
+                closed=db.execute('SELECT 1 FROM intent_closed_option_entries WHERE trade_id=?',(tid,)).fetchone() is not None
+            if closed: return True
             for order in orders:
                 if order['side']!='buy' or order['status'] in self.policy_terminal: continue
                 row=db.execute('SELECT data FROM intent_policy_evidence WHERE cid=?',(order['cid'],)).fetchone()
@@ -100,9 +108,13 @@ class PolicyJournal:
                 if 'ack_session' in evidence:
                     anchor=evidence['ack_monotonic']
                     closed=closed or evidence['ack_session']!=self.policy_session or not math.isfinite(now) or now<anchor or now-anchor>=seconds
-            if closed and not snapshot['entry_closed']:
+            if closed and snapshot:
                 snapshot['entry_closed']=True
                 db.execute('UPDATE intent_policy_trade SET data=? WHERE id=?',(json.dumps(snapshot,sort_keys=True),tid))
+            elif closed:
+                db.execute('INSERT OR IGNORE INTO intent_closed_option_entries VALUES (?)',(tid,))
+        if closed:
+            self._trace(tid,'entry_timed_out',event['event_id'],timeout_seconds=seconds)
         return closed
 
     def policy_spent(self, orders, multiplier):

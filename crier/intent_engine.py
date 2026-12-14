@@ -44,6 +44,7 @@ class IntentEngine(PolicyJournal):
             CREATE TABLE IF NOT EXISTS intent_pin(id INTEGER PRIMARY KEY, environment TEXT, account TEXT);
             CREATE TABLE IF NOT EXISTS intent_cancel_requested(cid TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS intent_exit_retries(event_id TEXT PRIMARY KEY, cid TEXT NOT NULL, retry_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS intent_closed_option_entries(trade_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS intent_settled(id TEXT PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS intent_decisions(event_id TEXT PRIMARY KEY, trade_id TEXT, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS intent_trace(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, monotonic_ns INTEGER NOT NULL, trade_id TEXT NOT NULL, event_id TEXT, stage TEXT NOT NULL, details TEXT NOT NULL);''')
@@ -300,7 +301,7 @@ class IntentEngine(PolicyJournal):
                 failures.append(type(exc).__name__)
                 self._trace(tid,'broker_lookup_unusable',client_order_id=order['cid'],error_type=type(exc).__name__)
         orders=self._orders(tid); active=[o for o in orders if o['status'] not in TERMINAL]
-        timed_out=self.timed_entry_closed(tid,snapshot,orders)
+        timed_out=self.timed_entry_closed(e,snapshot,orders)
         cancel=[o for o in active if o['side']=='buy' and (row['invalid'] or row['skipped'] or timed_out or o['sequence']!=e['sequence'])]
         if cancel:
             for order in cancel:

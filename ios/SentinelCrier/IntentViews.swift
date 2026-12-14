@@ -109,7 +109,8 @@ struct IntentFollowerReview {
         default:
             sizing = "Match source quantity"
         }
-        timeout = policy?.entry_timeout_seconds.map { "\($0) seconds" } ?? "Off"
+        timeout = policy?.entry_timeout_seconds.map { "\($0) seconds" }
+            ?? "\(IntentExecutionPolicy.defaultOptionEntryTimeout) seconds for options · stocks use day orders"
     }
 }
 
@@ -121,7 +122,7 @@ struct IntentSettingsView: View {
     @State private var policy = IntentExecutionPolicy()
     @State private var fixed = 1; @State private var ratio = 5000
     @State private var budget = "100"; @State private var notional = ""
-    @State private var timed = false; @State private var timeout = 60
+    @State private var timed = false; @State private var timeout = IntentExecutionPolicy.defaultOptionEntryTimeout
     @State private var message = ""
 
     private var draftPreferences: IntentPreferences {
@@ -185,7 +186,7 @@ struct IntentSettingsView: View {
                 Text("Timed buys cancel on restart/reconnect after reconciliation; racing fills remain holdings. Suspension or network loss can delay cancellation. Policies require a verified USD account and standard US instruments.").font(.caption)
             }
             Text("The source cap rejects larger instructions. Selected policies affect new follower trade IDs only; existing trades keep their saved policy. Host quantities are unchanged. Policy edits must be saved with entries paused, then resumed separately.").font(.footnote)
-            Text("Entry age is checked before submission. Day orders may remain working afterward. Pausing new entries leaves cancel and exit instructions active.").font(.footnote)
+            Text("Entry age is checked before submission. The follower requests cancellation of unfilled option entry quantity after the working-entry timeout. Keep Crier connected for cancellation.").font(.footnote)
             Button("Apply follower settings") {
                 do {
                     let next = draftPreferences
@@ -209,7 +210,8 @@ struct IntentSettingsView: View {
             policy = preferences.execution_policy ?? IntentExecutionPolicy()
             fixed = policy.fixed_quantity ?? 1; ratio = policy.ratio_bps ?? 5000
             budget = policy.budget ?? "100"; notional = policy.max_entry_notional ?? ""
-            timed = policy.entry_timeout_seconds != nil; timeout = policy.entry_timeout_seconds ?? 60
+            timed = policy.entry_timeout_seconds != nil
+            timeout = policy.entry_timeout_seconds ?? IntentExecutionPolicy.defaultOptionEntryTimeout
         }
     }
 }

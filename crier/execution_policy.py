@@ -3,6 +3,8 @@ from dataclasses import dataclass, asdict
 from decimal import Decimal, localcontext, ROUND_DOWN, ROUND_UP, Inexact
 from .policy_preview import SizingPolicy, preview_entry
 
+DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS = 12
+
 
 @dataclass(frozen=True)
 class ExecutionPolicy(SizingPolicy):

@@ -23,7 +23,8 @@ internal class FollowerEnableReview(config:JSONObject) {
    else -> "Match host units."
   }
   val seconds=policy?.optInt("entry_timeout_seconds",0) ?: 0
-  val timeout=if(seconds>0) "$seconds seconds after broker acknowledgment." else "No Crier timeout (broker day order)."
+  val timeout=if(seconds>0) "$seconds seconds after broker acknowledgment."
+   else "${LivePolicy.DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS} seconds for options. Stocks use day orders."
   message="Alpaca account ending in ${account.takeLast(4)} · ${environment.uppercase()}\nSizing: $sizing\nOrder timeout: $timeout"
  }
 

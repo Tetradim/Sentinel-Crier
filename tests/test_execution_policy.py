@@ -69,6 +69,58 @@ def test_timeout_cancels_only_acknowledged_buy_and_never_reopens(tmp_path):
     engine.tick(); assert len(broker.sent)==1
 
 
+def test_webull_rejection_cannot_undo_an_already_filled_follower_option(tmp_path):
+    broker=PlannedBroker()
+    engine=IntentEngine(tmp_path/'reject.db',broker,pairing_id='paper-route',role='follower')
+    engine.save_settings({'enabled':True})
+    first=event(asset='option',symbol='SPY261218P00590000',quantity=1,limit_price='0.10')
+    engine.accept(first); assert engine.tick()[0]['state']=='submitted'
+    order=next(iter(broker.orders.values()))
+    order.update(status='filled',filled_qty='1',filled_avg_price='0.09')
+    engine.accept(event('cancel',2,first['trade_id'],asset=first['asset'],symbol=first['symbol'],quantity=1))
+    assert engine.tick()[0]['state']=='invalidated'
+    assert order['status']=='filled' and order['filled_qty']=='1' and len(broker.sent)==1
+
+
+def test_default_option_timeout_cancels_partial_remainder_and_preserves_owned_exit(tmp_path):
+    clock=[100.0]
+    broker=PlannedBroker()
+    engine=IntentEngine(tmp_path/'partial.db',broker,pairing_id='paper-route',role='follower',monotonic=lambda:clock[0])
+    engine.save_settings({'enabled':True})
+    first=event(asset='option',symbol='SPY261218P00590000',quantity=3,limit_price='0.10')
+    engine.accept(first); assert engine.tick()[0]['state']=='submitted'
+    order=next(iter(broker.orders.values()))
+    order.update(status='partially_filled',filled_qty='1',filled_avg_price='0.09')
+    clock[0]+=11
+    assert engine.tick()[0]['state']=='working'
+    clock[0]+=1
+    assert engine.tick()[0]['state']=='cancel_pending'
+    assert order['status']=='canceled' and order['filled_qty']=='1'
+    engine=IntentEngine(engine.path,broker,pairing_id='paper-route',role='follower',monotonic=lambda:clock[0])
+    engine.accept(event('replace',2,first['trade_id'],asset=first['asset'],symbol=first['symbol'],quantity=3))
+    assert engine.tick()[0]['state']=='invalidated' and len(broker.sent)==1
+    engine.accept(event('exit',3,first['trade_id'],asset=first['asset'],symbol=first['symbol'],quantity=3))
+    assert engine.tick()[0]['state']=='submitted'
+    assert broker.sent[-1]['side']=='sell' and broker.sent[-1]['qty']=='1'
+
+
+def test_refused_original_cancel_blocks_replacement_and_preserves_working_limit(tmp_path):
+    clock=[100.0]
+    broker=PlannedBroker()
+    engine=IntentEngine(tmp_path/'replace.db',broker,pairing_id='paper-route',role='follower',monotonic=lambda:clock[0])
+    engine.save_settings({'enabled':True})
+    first=event(asset='option',symbol='SPY261218P00590000',quantity=1,limit_price='0.10')
+    engine.accept(first); assert engine.tick()[0]['state']=='submitted'
+    order=next(iter(broker.orders.values()))
+    def refuse(_order_id):
+        raise RuntimeError('Broker refused to cancel the original order')
+    broker.cancel=refuse
+    engine.accept(event('replace',2,first['trade_id'],asset=first['asset'],symbol=first['symbol'],quantity=2,limit_price='0.11'))
+    assert engine.tick()[0]['state']=='reconcile_required'
+    assert order['status']=='new' and Decimal(order['limit_price'])==Decimal('0.10') and order['qty']=='1'
+    assert len(broker.sent)==1
+
+
 def test_reference_budget_option_math():
     policy=ExecutionPolicy.parse({'mode':'budget','budget':'100'})
     instruction=event(asset='option')

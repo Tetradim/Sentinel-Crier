@@ -137,7 +137,7 @@ class MainActivity:Activity(),RouteOwner {
   val mode=ChoicePicker("Order pricing",SetupChoices.pricing,old.optString("mode","exact_limit"))
   lateinit var bps:EditText; lateinit var amount:EditText; lateinit var age:EditText; lateinit var max:EditText
   val limits=TextView(this).apply { panel.addView(this) }
-  fun updateLimits() { limits.text="Pricing: ${mode.label()}. Source quantity cap: ${max.text} (allowed 1–1000). Entry submit age: ${age.text}s. Slippage: ${bps.text} bps / $${amount.text} for bounded limits.\nThe cap rejects larger source instructions; it does not set each order size. Entry age is checked before submission. Day orders may remain working afterward. Pausing new entries leaves cancel and exit instructions active. Limits do not guarantee fills." }
+  fun updateLimits() { limits.text="Pricing: ${mode.label()}. Source quantity cap: ${max.text} (allowed 1–1000). Entry submit age: ${age.text}s. Slippage: ${bps.text} bps / $${amount.text} for bounded limits.\nThe cap rejects larger source instructions; it does not set each order size. Keep the follower connected to cancel timed-out option entries. Pausing new entries leaves cancel and exit instructions active." }
   advanced("Advanced · execution limits") {
    bps=field("Maximum slippage basis points",old.optString("bps","100")); amount=field("Maximum slippage dollars",old.optString("amount","0.02"))
    age=field("Entry submit age seconds (1–30)",old.optString("age","10")); max=field("Source quantity cap (1–1000)",old.optString("maxQuantity","1000"))
@@ -166,7 +166,7 @@ class MainActivity:Activity(),RouteOwner {
    val localCap=field("Local target quantity cap (1-1000)",saved("max_local_quantity","1000"))
    val notional=field("Optional maximum cumulative entry notional USD",saved("max_entry_notional"))
    val exitMode=ChoicePicker("Follower exit intent",SetupChoiceSet(listOf(SetupOption("requested","Requested source instruction units"),SetupOption("proportional","Proportional - cumulative source exit intent"),SetupOption("close_tracked","Close all tracked local units"))),saved("exit_mode","requested"))
-   val timeout=field("Optional entry timeout seconds (1-86400; blank = broker day)",saved("entry_timeout_seconds"))
+   val timeout=field("Custom entry timeout seconds (blank = 12s for options)",saved("entry_timeout_seconds"))
    button("Save follower policy and pause entries") {
     requireStopped(); val c=Vault(this).read(); require(c.optString("role")=="follower" && c.has("account")) { "Save and verify a Receive connection first" }
     val selected=sizing.value()

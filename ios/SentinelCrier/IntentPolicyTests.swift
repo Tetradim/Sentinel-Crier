@@ -11,7 +11,7 @@ final class IntentPolicyTests: XCTestCase {
         XCTAssertEqual(pending.account, "Alpaca account pending verification")
         XCTAssertEqual(pending.environment, "Paper")
         XCTAssertEqual(pending.sizing, "Match source quantity")
-        XCTAssertEqual(pending.timeout, "Off")
+        XCTAssertEqual(pending.timeout, "12 seconds for options · stocks use day orders")
 
         var policy = IntentExecutionPolicy()
         policy.mode = "fixed"
@@ -132,10 +132,12 @@ final class IntentPolicyRuntimeTests: XCTestCase {
     private func session() -> URLSession { let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [AlpacaMockURLProtocol.self]; return URLSession(configuration: config) }
     private func pair() -> IntentPairing { IntentPairing(url: URL(string: "https://relay.test")!, token: String(repeating: "x", count: 32), environment: .paper, role: "follower") }
     private func write(_ state: IntentState) throws { try JSONEncoder().encode(state).write(to: file) }
-    private func make(policy: IntentExecutionPolicy, uptime: @escaping () -> TimeInterval = { 100 }) throws -> (IntentController, IntentEvent, AlpacaREST) {
+    private func make(policy: IntentExecutionPolicy?, asset: String = "stock",
+                      uptime: @escaping () -> TimeInterval = { 100 }) throws -> (IntentController, IntentEvent, AlpacaREST) {
         var state = IntentState(); state.preferences.paused = false; state.preferences.execution_policy = policy
         state.pairingID = pair().fingerprint; state.pairingRole = "follower"; state.accountID = "account"
-        let event = IntentEvent.make(trade: UUID().uuidString.lowercased(), sequence: 1, action: "enter", environment: .paper, symbol: "AAPL", asset: "stock", quantity: 10, price: "10")
+        let event = IntentEvent.make(trade: UUID().uuidString.lowercased(), sequence: 1, action: "enter", environment: .paper,
+                                     symbol: asset == "option" ? "SPY261218P00590000" : "AAPL", asset: asset, quantity: 10, price: "10")
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(event))
         _ = try state.ingestPage(JSONSerialization.data(withJSONObject: ["events": [["cursor": 1, "event": object]]]), environment: .paper)
         try write(state)
@@ -146,8 +148,8 @@ final class IntentPolicyRuntimeTests: XCTestCase {
     }
     private static let account = Data(#"{"id":"account","status":"ACTIVE","currency":"USD","buying_power":"10000","equity":"10000","trading_blocked":false,"account_blocked":false}"#.utf8)
     private static let asset = Data(#"{"id":"asset-id","symbol":"AAPL","status":"active","tradable":true,"class":"us_equity"}"#.utf8)
-    private func order(_ client: String, quantity: String = "3", status: String = "new", filled: String = "0") throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["id": "broker-id", "client_order_id": client, "symbol": "AAPL", "status": status, "qty": quantity, "limit_price": "10", "filled_qty": filled, "filled_avg_price": "10", "side": "buy"])
+    private func order(_ client: String, quantity: String = "3", status: String = "new", filled: String = "0", symbol: String = "AAPL") throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["id": "broker-id", "client_order_id": client, "symbol": symbol, "status": status, "qty": quantity, "limit_price": "10", "filled_qty": filled, "filled_avg_price": "10", "side": "buy"])
     }
     private static func body(_ request: URLRequest) throws -> [String: Any] {
         var data = request.httpBody ?? Data()
@@ -235,6 +237,33 @@ final class IntentPolicyRuntimeTests: XCTestCase {
         XCTAssertEqual(posts, 1); XCTAssertEqual(deletes, 1)
         XCTAssertEqual(controller.state.trades[event.trade_id]?.entryClosed, true)
         XCTAssertEqual(controller.state.trades[event.trade_id]?.owned, 1)
+    }
+    func testDefaultFollowerOptionTimeoutSurvivesJournalReopen() async throws {
+        var uptime: TimeInterval = 100
+        let (original, event, _) = try make(policy: nil, asset: "option")
+        var saved = original.state
+        original.disconnect()
+        saved.trades[event.trade_id]?.mutations = [
+            IntentMutation(clientID: "buy", eventID: event.event_id, sell: false, quantity: 3, order: nil)
+        ]
+        try write(saved)
+        let controller = try IntentController(file: file, monotonic: { uptime }, session: session())
+        let api = AlpacaREST(environment: .paper, credentials: AlpacaCredentials(key: "test", secret: "test"), session: session())
+        try controller.connect(api: api, account: "account", pairing: pair(), startWorkers: false)
+        var deletes = 0
+        AlpacaMockURLProtocol.handler = { request in
+            if request.url?.path == "/v2/account" { return (200, Self.account) }
+            if request.httpMethod == "DELETE" { deletes += 1; return (204, Data()) }
+            XCTAssertEqual(request.httpMethod, "GET")
+            return (200, try self.order("buy", status: "partially_filled", filled: "1", symbol: event.symbol))
+        }
+        await controller.process()
+        uptime += 11; await controller.process()
+        XCTAssertEqual(deletes, 0)
+        uptime += 1; await controller.process()
+        XCTAssertEqual(deletes, 1)
+        XCTAssertEqual(controller.state.trades[event.trade_id]?.owned, 1)
+        XCTAssertEqual(try IntentController(file: file).state.trades[event.trade_id]?.entryClosed, true)
     }
     func testRestartCancelsAcknowledgedBuyOnlyAfterFreshLookup() async throws {
         var policy = IntentExecutionPolicy(); policy.mode = "fixed"; policy.fixed_quantity = 3; policy.entry_timeout_seconds = 60

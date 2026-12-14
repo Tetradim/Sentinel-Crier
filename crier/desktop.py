@@ -719,7 +719,7 @@ class DesktopApp:
         self.quantity_cap = self._entry(frame, 'Source quantity cap', '1000')
         ttk.Label(frame, text='Bounded limit uses the smaller allowance. Market orders have no price bound.').pack(anchor='w', pady=4)
         ttk.Label(frame, text='The cap rejects larger source instructions; it does not set each order size. Following uses source units.\n'
-                  'Entry age is checked before submission. Day orders may remain working afterward.\n'
+                  'Entry age is checked before submission. Keep Crier connected to cancel timed-out option entries.\n'
                   'Pausing new entries leaves cancel and exit instructions active; existing broker orders remain.',
                   wraplength=700).pack(anchor='w', pady=6)
         ttk.Button(frame, text='Save pricing settings', command=self.save_settings).pack(anchor='w', pady=6)
@@ -752,7 +752,7 @@ class DesktopApp:
         local=self._entry(form,'Local target quantity cap',str(current.get('max_local_quantity',1000)))
         notional=self._entry(form,'Entry notional cap USD (optional)',current.get('max_entry_notional') or '')
         choice('Exit sizing',exits,('requested','proportional','close_tracked'))
-        timeout=self._entry(form,'Entry timeout seconds (optional)',str(current.get('entry_timeout_seconds') or ''))
+        timeout=self._entry(form,'Custom timeout seconds (blank = 12s for options)',str(current.get('entry_timeout_seconds') or ''))
         ttk.Label(form,text='Ratio: 10000 = 100%, 5000 = 50%. Budget/cap exclude fees and require limit pricing.\n'
                   'Proportional source intents requires complete history; it does not match host fills.\n'
                   'Close tracked sells all locally tracked holdings when an exit arrives.\n'
@@ -985,7 +985,9 @@ class DesktopApp:
         else:
             sizing = "Host quantity"
         seconds = policy.get('entry_timeout_seconds')
-        timeout = f"{seconds} seconds after broker acknowledgement" if seconds else "Broker day order"
+        from .execution_policy import DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS
+        timeout = (f"{seconds} seconds after broker acknowledgement" if seconds else
+                   f"{DEFAULT_OPTION_ENTRY_TIMEOUT_SECONDS} seconds for options. Stocks use day orders.")
         account, environment = state['account'], state['environment']
         reviewed = (account, environment, dict(pair), dict(settings))
         connections = getattr(self.worker, 'connections', None)

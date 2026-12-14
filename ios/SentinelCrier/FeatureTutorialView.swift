@@ -77,7 +77,7 @@ enum BugReport {
     private static let stages: Set<String> = [
         "journaled", "received", "relay_accepted", "relay_rejected", "execution_pending",
         "diagnostics_pending", "cancel_dispatch", "reconciled", "entry_invalidated",
-        "entry_deferred", "entry_skipped", "order_dispatch", "broker_response",
+        "entry_deferred", "entry_skipped", "entry_timed_out", "order_dispatch", "broker_response",
         "order_not_submitted", "broker_rejected"
     ]
 

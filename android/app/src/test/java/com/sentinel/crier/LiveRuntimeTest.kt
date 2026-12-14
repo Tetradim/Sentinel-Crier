@@ -112,6 +112,20 @@ class LiveRuntimeTest {
   assertEquals(1,b.fake.canceled); assertEquals("true",s.meta("entry_closed:trade")); assertEquals(1,s.base.os.single().filled)
   b.fake.remote!!.put("status","canceled"); val replacement=event(2,"replace"); s.receive(c,replacement); engine.step(replacement); assertEquals(1,b.fake.posts)
  }
+ @Test fun legacyFollowerOptionUsesDefaultTimeoutAndRetainsPartialFill() {
+  val c=config().also { it.remove("execution_policy") }
+  val entry=event(qty=3).put("asset","option").put("symbol","SPY261218P00590000")
+  val store=Store(); val broker=Checked(store); var mono=1000L
+  store.receive(c,entry)
+  val engine=Engine(store,c,broker,monotonic={mono}) { false }
+  engine.step(entry)
+  broker.fake.remote!!.put("status","partially_filled").put("filled_qty","1").put("filled_avg_price","1")
+  engine.step(entry)
+  mono+=11000; engine.step(entry); assertEquals(0,broker.fake.canceled)
+  mono+=1000; engine.step(entry); assertEquals(1,broker.fake.canceled)
+  assertEquals("true",store.meta("entry_closed:trade"))
+  assertEquals(1,store.base.os.single().filled)
+ }
  @Test fun restartCancelsOnlyPreviouslyAcknowledgedWorkingBuyAfterFreshLookup() {
   val c=config("""{"mode":"fixed","fixed_quantity":3,"entry_timeout_seconds":60}"""); val e=event(); val s=Store(); s.receive(c,e); val b=Checked(s)
   val first=Engine(s,c,b,monotonic={1000}) { false }; first.step(e); first.step(e)

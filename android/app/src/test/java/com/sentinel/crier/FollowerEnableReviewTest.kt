@@ -13,7 +13,7 @@ class FollowerEnableReviewTest {
  @Test fun legacyReviewStatesAccountEnvironmentAndBrokerDayTimeout() {
   val review=FollowerEnableReview(follower())
   assertEquals(
-   "Alpaca account ending in 9472 · PAPER\nSizing: Match host units.\nOrder timeout: No Crier timeout (broker day order).",
+   "Alpaca account ending in 9472 · PAPER\nSizing: Match host units.\nOrder timeout: 12 seconds for options. Stocks use day orders.",
    review.message
   )
  }
