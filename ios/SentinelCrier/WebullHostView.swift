@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct WebullHostView: View {
     @EnvironmentObject private var connections: ProviderConnections
@@ -7,6 +8,7 @@ struct WebullHostView: View {
     @StateObject private var host = WebullHostController.shared
     // A gateway deployment is intentionally configured explicitly; never infer a broker host.
     @AppStorage("webullHostGatewayURL") private var service = ""
+    @AppStorage("webullHostKeepScreenAwake") private var keepScreenAwake = false
     @State private var relay = QuickConnection.defaultService
     @State private var environment = "sandbox"
     @State private var symbol = ""
@@ -21,6 +23,9 @@ struct WebullHostView: View {
         var symbol: String; var asset: String; var environment: String
     }
     private var customerIdentity: String { (connections.customer?.user.id ?? "") + "|" + (connections.customer?.serviceURL ?? "") }
+    private var keepsScreenAwake: Bool {
+        keepScreenAwake && scenePhase == .active && host.connection?.state == "connected"
+    }
     var body: some View {
         Form {
             Section("Webull source → Alpaca PAPER") {
@@ -31,6 +36,7 @@ struct WebullHostView: View {
                     Text("Webull production — real orders").tag("production")
                 }
                 Toggle(environment == "production" ? "I acknowledge REAL Webull orders → Alpaca PAPER instructions" : "I acknowledge Webull sandbox → Alpaca PAPER instructions", isOn: $acknowledged)
+                Toggle("Keep screen awake while connected", isOn: $keepScreenAwake)
                 Text("Keep Crier open to publish instructions and check source orders. After locking the phone or switching apps, return here and reconnect Webull. Orders already at either broker can still fill.").font(.footnote)
             }
             Section("Crier customer and Webull authorization") {
@@ -117,6 +123,7 @@ struct WebullHostView: View {
         .onChange(of: environment) { _ in acknowledged = false; host.clearConnection() }
         .onChange(of: service) { _ in acknowledged = false; host.clearConnection() }
         .onChange(of: customerIdentity) { _ in acknowledged = false; host.clearConnection() }
+        .onChange(of: keepsScreenAwake) { enabled in UIApplication.shared.isIdleTimerDisabled = enabled }
         .onChange(of: scenePhase) { phase in
             guard phase != .active else { return }
             confirmation = nil
@@ -136,6 +143,7 @@ struct WebullHostView: View {
             }
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             confirmation = nil
             acknowledged = false
             host.setActive(false)
