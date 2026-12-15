@@ -75,7 +75,15 @@ struct WebullHostAPI {
     private var pollCursor = 0
     private var generation = UUID()
     func clearConnection() { generation = UUID(); api = nil; connection = nil; capabilities = nil; authorizationState = nil }
-    func setActive(_ value: Bool) { active = value; if !value { clearConnection() } }
+    func setActive(_ value: Bool) {
+        active = value
+        if !value {
+            if connection != nil || paired {
+                message = "Webull session paused. Open Crier and reconnect to check saved orders. Broker orders can remain working."
+            }
+            clearConnection()
+        }
+    }
     private let file: URL
     private let session: URLSession
     init(file: URL? = nil, session: URLSession = CrierHTTPSession.shared, pairing: IntentPairing? = nil, loadPairing: Bool = true) {
@@ -131,6 +139,7 @@ struct WebullHostAPI {
             authorizationState = authorization?.state
             message = !caps.available ? "Webull authorization service ready; the trading adapter remains unavailable." : value.state == "connected" ? "Webull \(environment) connected. Receiver route: Alpaca PAPER." : "Official Webull authorization required; approval may be pending."
         } catch {
+            guard active, generation == stamp, !Task.isCancelled else { return }
             Self.supportFailures.record(error, prefix: "webull_connect_")
             message = error.localizedDescription
         }
@@ -209,13 +218,17 @@ struct WebullHostAPI {
     }
     private func reconcileTrade(_ id: String, customer: CustomerSession) async throws {
         guard let api, let trade = state.trades[id] else { throw AlpacaError.invalid("Unknown Webull trade.") }
+        let stamp = generation
         for order in trade.orders { // Terminal orders are read too, to catch contradictory late fills.
             let receipt: WebullHostReceipt = try await api.call("orders/" + order.clientID, customer: customer, query: context(trade))
+            try Task.checkCancellation()
+            guard active, generation == stamp else { throw AlpacaError.invalid("Webull session changed. Reconnect to check the saved order.") }
             try commit { try $0.accept(trade: id, receipt: receipt) }
         }
     }
     func reconcile(customer: CustomerSession?, automatic: Bool = false) async {
         guard !busy, api != nil else { return }; busy = true; defer { busy = false }
+        let stamp = generation
         do {
             let customer = try identity(customer)
             if automatic {
@@ -229,13 +242,16 @@ struct WebullHostAPI {
                     let selected = pending[pollCursor % pending.count]; pollCursor = (pollCursor + 1) % pending.count
                     guard let trade = state.trades[selected.0] else { return }
                     let receipt: WebullHostReceipt = try await api.call("orders/" + selected.1, customer: customer, query: context(trade))
+                    guard active, generation == stamp, !Task.isCancelled else { return }
                     try commit { try $0.accept(trade: selected.0, receipt: receipt) }
-                }
+                } else { return }
             } else {
                 for id in state.trades.keys.sorted() { try await reconcileTrade(id, customer: customer) }
             }
-            message = "Source receipts reconciled; no order was resubmitted."
+            guard active, generation == stamp, !Task.isCancelled else { return }
+            message = automatic ? "Checked a working Webull order. Open its record for the broker status." : "Source receipts reconciled; no order was resubmitted."
         } catch {
+            guard active, generation == stamp, !Task.isCancelled else { return }
             Self.supportFailures.record(error, prefix: "webull_reconcile_")
             message = "Reconciliation pending: \(error.localizedDescription)"
         }
@@ -311,9 +327,10 @@ struct WebullHostAPI {
     func publish() async {
         guard active, !blocked, !publishing, let pair, pair.role == "host", pair.environment == .paper, state.pairingID == pair.fingerprint else { return }
         publishing = true; defer { publishing = false }
+        let stamp = generation
         do {
             // Strict FIFO: a rejection cancel must never overtake an earlier queued enter.
-            while active, let event = state.outgoing.first, !Task.isCancelled {
+            while active, generation == stamp, let event = state.outgoing.first, !Task.isCancelled {
                 var request = URLRequest(url: pair.url.appendingPathComponent("api/sync/events"))
                 request.timeoutInterval = 20; request.httpMethod = "POST"; request.httpBody = try JSONEncoder().encode(event)
                 request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
@@ -323,6 +340,7 @@ struct WebullHostAPI {
                 try commit { $0.outgoing.removeAll { $0.event_id == event.event_id } }
             }
         } catch {
+            guard active, generation == stamp, !Task.isCancelled else { return }
             Self.supportFailures.record(error, prefix: "webull_outbox_")
             message = "Paper receiver outbox pending: \(error.localizedDescription)"
         }

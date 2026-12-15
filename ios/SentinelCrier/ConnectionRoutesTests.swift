@@ -2,6 +2,27 @@ import XCTest
 @testable import SentinelCrier
 
 @MainActor final class ConnectionRoutesTests: XCTestCase {
+    func testForegroundStatusSurvivesLateSleepDrain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let registry = try ConnectionRouteRegistry(file: folder.appendingPathComponent("routes.json"))
+        let controller = try IntentController(file: folder.appendingPathComponent("intent.json"))
+        let journal = try AlpacaJournal(file: folder.appendingPathComponent("journal.json"))
+        let workspace = AlpacaWorkspace(routeRegistry: registry, journal: journal, intentController: controller)
+        let routes = ConnectionRoutes(registry: registry, sessions: ["legacy": workspace])
+        var release: CheckedContinuation<Void, Never>?
+        controller.enqueueWork { await withCheckedContinuation { release = $0 } }
+        while release == nil { await Task.yield() }
+        let sleeping = Task { await routes.sceneActive(false) }
+        while !workspace.lifecycle.contains("Crier paused") { await Task.yield() }
+        await routes.sceneActive(true)
+        release?.resume()
+        await sleeping.value
+        XCTAssertTrue(workspace.lifecycle.contains("Reconnect required"))
+        XCTAssertFalse(controller.connected)
+    }
+
     func testRouteLimitAndMalformedBindingsFailClosed() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -71,7 +71,21 @@ class Engine(private val journal:IntentStore,private val config:JSONObject,priva
    val now=sample.effective; val created=Instant.parse(e.getString("created_at"))
    if(sample.wall<created) { journal.diagnostic(e.getString("event_id"),"entry_deferred","future_created_at"); return }
    val age=java.time.Duration.between(created,now).seconds
-   if(!Policy.canEnter(revision.second,paused(),seq,revision.first,age,config.optInt("age",10)) || now>created.plusSeconds(config.optInt("age",10).toLong()) || now>=Instant.parse(e.getString("expires_at")) || e.getInt("quantity")>config.optInt("maxQuantity",1000)) { journal.diagnostic(e.getString("event_id"),"entry_skipped",if(paused()) "entries_paused" else if(now>=Instant.parse(e.getString("expires_at"))) "expired" else if(e.getInt("quantity")>config.optInt("maxQuantity",1000)) "max_quantity" else "age_or_revision_limit"); journal.mark(e.getString("event_id"),false); return }
+   val maxAge=config.optInt("age",10)
+   val entriesPaused=paused()
+   val skipReason=when {
+    entriesPaused -> "entries_paused"
+    now>=Instant.parse(e.getString("expires_at")) -> "expired"
+    now>created.plusSeconds(maxAge.toLong()) -> "max_age"
+    e.getInt("quantity")>config.optInt("maxQuantity",1000) -> "max_quantity"
+    !Policy.canEnter(revision.second,entriesPaused,seq,revision.first,age,maxAge) -> "age_or_revision_limit"
+    else -> null
+   }
+   if(skipReason!=null) {
+    journal.diagnostic(e.getString("event_id"),"entry_skipped",skipReason)
+    journal.mark(e.getString("event_id"),false)
+    return
+   }
   }
   if(orders.any { it.state !in terminal }) return
   var desiredExitDue=0

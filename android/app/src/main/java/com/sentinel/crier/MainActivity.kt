@@ -509,7 +509,20 @@ Monitoring runs only while this screen is foreground. Leaving pauses monitoring 
    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),42)
  }
  override fun onPause() { foreground=false; lifecycleRevision++; alertsPolling=false; guided?.stop(); guided?.let { status.text=it.evidence }; alertsTimer.removeCallbacks(alertsTick); if(::journal.isInitialized) journal.setMeta("visibility","App in background; Android may suspend or stop syncing"); super.onPause() }
- override fun onResume() { super.onResume(); foreground=true; dispatchOAuthReturn(); if(::journal.isInitialized) journal.setMeta("visibility","App foreground · explicit reconnect required after restart"); if(guided!=null) { status.text=guided!!.evidence; alertsTimer.removeCallbacks(alertsTick); alertsTimer.postDelayed(alertsTick,10000) } }
+ override fun onResume() {
+  super.onResume()
+  foreground=true
+  dispatchOAuthReturn()
+  if(::journal.isInitialized) journal.setMeta("visibility","App foreground · explicit reconnect required after restart")
+  val alerts=guided
+  if(alerts!=null) {
+   status.text=alerts.evidence
+   alertsTimer.removeCallbacks(alertsTick)
+   alertsTimer.postDelayed(alertsTick,10000)
+  } else if(::status.isInitialized && Vault(this).read().has("account") && !SyncService.active(this)) {
+   status.text="Sync is stopped. Reconnect the saved account to check working orders before resuming. Broker orders can still fill."
+  }
+ }
  private fun saveDiagnostics(csv:Boolean) { val records=Diagnostics.export(journal); pendingExport=if(csv) Diagnostics.csv(records) else records.toString(2); startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type=if(csv) "text/csv" else "application/json"; putExtra(Intent.EXTRA_TITLE,if(csv) "crier-diagnostics.csv" else "crier-diagnostics.json") },41) }
  override fun onActivityResult(request:Int,result:Int,data:Intent?) { super.onActivityResult(request,result,data); if(request==41 && result==RESULT_OK) { val text=pendingExport ?: return; data?.data?.let { uri -> background { contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: error("Unable to write export"); "Diagnostics exported" } }; pendingExport=null } }
  private fun shareDiagnostics(csv:Boolean) { val records=Diagnostics.export(journal); val text=if(csv) Diagnostics.csv(records) else records.toString(2); startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type=if(csv) "text/csv" else "application/json"; putExtra(Intent.EXTRA_SUBJECT,"Crier execution diagnostics"); putExtra(Intent.EXTRA_TEXT,text) },"Share diagnostics")) }

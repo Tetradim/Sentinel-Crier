@@ -360,7 +360,11 @@ import SwiftUI
         let observation = DiagnosticObservation(stage: stage, observed_at: IntentDiagnosticRecord.timestamp(observed), clock_offset_ms: clock?.offset, clock_uncertainty_ms: clock?.uncertainty, clock_sampled_at: clock.map { IntentDiagnosticRecord.timestamp($0.sampled) })
         try? commit { state in
             if state.diagnostics == nil { state.diagnostics = [:] }
-            state.diagnostics?[event.event_id] = IntentDiagnosticRecord(event: event, observation: observation, timeline: [DiagnosticStep(at: observation.observed_at, stage: stage == "sender" ? "journaled" : "received", detail: "Exact event revision persisted")])
+            var timeline = [DiagnosticStep(at: observation.observed_at, stage: stage == "sender" ? "journaled" : "received", detail: "Exact event revision persisted")]
+            if stage == "receiver", state.preferences.paused, ["enter", "replace"].contains(event.action) {
+                timeline.append(DiagnosticStep(at: observation.observed_at, stage: "entry_skipped", detail: "entries_paused"))
+            }
+            state.diagnostics?[event.event_id] = IntentDiagnosticRecord(event: event, observation: observation, timeline: timeline)
         }
         guard let api else { return }
         guard quoteCaptures.count < 8 else {

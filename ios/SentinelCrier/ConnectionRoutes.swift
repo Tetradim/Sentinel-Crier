@@ -264,8 +264,11 @@ struct ConnectionRouteStorage {
         if stopStatus == .stopped { stopStatus = .idle }
     }
     func sceneActive(_ active: Bool) async {
-        if !active { for model in sessions.values { model.oauthStopWorkers() } }
-        for model in sessions.values { await model.sceneActive(active) }
+        let models = Array(sessions.values)
+        for model in models { model.setRouteForeground(active) }
+        if !active {
+            for model in models { await model.drainStoppedWork() }
+        }
     }
     func refresh() async { for model in sessions.values { await model.refresh() } }
 }

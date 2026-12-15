@@ -98,7 +98,15 @@ def test_cancel_during_submit(pair):
     e,b=pair; x=event(); b.on_submit=lambda:e.accept(event('cancel',2,x['trade_id'])); e.accept(x); e.tick(); e.tick(); assert next(iter(b.orders.values()))['status']=='canceled'
 
 def test_paused_is_permanent(pair):
-    e,b=pair; e.save_settings({'enabled':False}); e.accept(event()); e.save_settings({'enabled':True}); e.tick(); assert not b.sent
+    engine, broker = pair
+    instruction = event()
+    engine.save_settings({'enabled': False})
+    engine.accept(instruction)
+    engine.save_settings({'enabled': True})
+    engine.tick()
+    assert not broker.sent
+    assert any(row['stage'] == 'entry_skipped' and row['details']['reason'] == 'entries_paused'
+               for row in engine.trade_trace(instruction['trade_id']))
 
 def test_expired_and_environment(pair):
     e,b=pair; e.accept(event(created_at=(datetime.now(timezone.utc)-timedelta(seconds=21)).isoformat(),expires_at=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat())); e.tick(); assert not b.sent

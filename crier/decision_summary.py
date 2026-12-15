@@ -37,6 +37,15 @@ MESSAGES = {
     'execution_started': 'Local execution checks started; submission is not confirmed.',
     'other': 'Additional evidence was recorded; its meaning is unavailable.',
     'empty': 'No decision evidence is recorded yet.',
+    'timed_out': 'The working entry reached its time limit. Check the broker status for cancellation and any fills.',
+    'max_age': 'The entry was skipped because the instruction was older than the receiver allows.',
+    'max_quantity': 'The entry was skipped because it exceeded the receiver’s quantity limit.',
+    'previously_skipped': 'An earlier revision was skipped. This trade’s entry stayed closed.',
+    'entry_not_enabled': 'The entry was skipped because execution was not enabled.',
+    'invalid_instruction_time': 'The entry was skipped because its timing could not be verified.',
+    'operation_stopped': 'The session stopped before Crier sent the order to the broker.',
+    'revision_changed': 'A newer instruction arrived before Crier sent this order to the broker.',
+    'pricing_changed': 'The pricing settings changed before Crier sent this order to the broker.',
 }
 
 _STAGES = {
@@ -72,6 +81,7 @@ _STAGES = {
     'cancel_requested': 'cancel_requested',
     'cancel_dispatch': 'cancel_requested',
     'entry_invalidated': 'invalidated',
+    'entry_timed_out': 'timed_out',
     'execution_complete': 'complete',
     'execution_started': 'execution_started',
 }
@@ -114,7 +124,15 @@ _REASONS = {
     'prior_order_evidence_unavailable': 'unknown',
     'entries_paused': 'paused',
     'expired': 'entry_expired',
-    'max_quantity': 'limit',
+    'max_age': 'max_age',
+    'max_quantity': 'max_quantity',
+    'previously_skipped': 'previously_skipped',
+    'entry_not_enabled': 'entry_not_enabled',
+    'invalid_instruction_time': 'invalid_instruction_time',
+    'operation_stopped': 'operation_stopped',
+    'revision_changed': 'revision_changed',
+    'pricing_changed': 'pricing_changed',
+    'entry_timed_out': 'timed_out',
     'age_or_revision_limit': 'limit',
     'too_old': 'limit',
 }
@@ -145,6 +163,10 @@ def _message(row):
         key = _lookup(_STATUSES, details.get('status'), 'broker_evidence')
     elif stage == 'execution_decision':
         key = _lookup(_STATES, details.get('state'), 'other')
+        if key == 'skipped':
+            key = _lookup(_REASONS, details.get('reason'), key)
+    elif stage in ('broker_not_submitted', 'order_not_submitted', 'broker_submit_superseded'):
+        key = _lookup(_REASONS, details.get('reason'), 'not_submitted')
     elif stage in ('entry_deferred', 'execution_deferred', 'entry_skipped'):
         key = _lookup(_REASONS, details.get('reason'), 'skipped' if stage == 'entry_skipped' else 'deferred')
     else:

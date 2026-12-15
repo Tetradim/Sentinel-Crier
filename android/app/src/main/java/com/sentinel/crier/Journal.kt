@@ -63,7 +63,10 @@ class Journal(private val contextForPolicy: Context,name:String=Settings.journal
    if(outgoing) enqueueAlert("intent:$id",Discord.record("intent",e))
    db.execSQL("INSERT OR IGNORE INTO trades(id,seq) VALUES(?,0)",arrayOf(trade))
    db.execSQL("UPDATE trades SET seq=MAX(seq,?),invalid=MAX(invalid,?) WHERE id=?",arrayOf(seq,if(e.getString("action") in setOf("cancel","exit")) 1 else 0,trade))
-   if(skipEntry && e.getString("action") in setOf("enter","replace")) db.execSQL("UPDATE events SET done=1 WHERE id=?",arrayOf(id))
+   if(skipEntry && e.getString("action") in setOf("enter","replace")) {
+    db.execSQL("UPDATE events SET done=1 WHERE id=?",arrayOf(id))
+    diagnostic(id,"entry_skipped","entries_paused")
+   }
    if(cursor!=null) setMeta("cursor",cursor.toString())
    db.setTransactionSuccessful()
   } finally { db.endTransaction() }; JournalWakes.execution.wake(); JournalWakes.outbox.wake(); JournalWakes.telemetry.wake()

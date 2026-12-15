@@ -16,6 +16,16 @@ final class DecisionSummaryTests: XCTestCase {
         XCTAssertEqual(DecisionSummary.fromTimeline(steps), ["Broker evidence was refreshed; the recorded outcome is not confirmed."])
         let structured = [DiagnosticStep(at: "now", stage: "broker_reconciled", detail: "{\"status\":\"partially_filled\",\"id\":\"SECRET\"}")]
         XCTAssertEqual(DecisionSummary.fromTimeline(structured), ["The broker reports a partial fill; the full order is not confirmed filled."])
+        let decision = [
+            DiagnosticStep(at: "now", stage: "entry_skipped", detail: "entries_paused"),
+            DiagnosticStep(at: "now", stage: "order_state", detail: "filled"),
+            DiagnosticStep(at: "now", stage: "order_not_submitted", detail: "SECRET")
+        ]
+        XCTAssertEqual(DecisionSummary.fromTimeline(decision), [
+            "The entry was skipped because new entries were paused.",
+            "The broker reports the order filled.",
+            "This attempt was not submitted to the broker."
+        ])
         for limit in [Int.min, 0, 8, Int.max] {
             let rows: [[String: Any]] = (0..<100).map { ["stage": $0 % 2 == 0 ? "sender" : "receiver", "details": ["secret": "SECRET"]] }
             let result = DecisionSummary.describe(rows, limit: limit)

@@ -33,7 +33,16 @@ object DecisionSummary {
   "complete" to "Local instruction processing completed; a fill is not confirmed.",
   "execution_started" to "Local execution checks started; submission is not confirmed.",
   "other" to "Additional evidence was recorded; its meaning is unavailable.",
-  "empty" to "No decision evidence is recorded yet."
+  "empty" to "No decision evidence is recorded yet.",
+  "timed_out" to "The working entry reached its time limit. Check the broker status for cancellation and any fills.",
+  "max_age" to "The entry was skipped because the instruction was older than the receiver allows.",
+  "max_quantity" to "The entry was skipped because it exceeded the receiver’s quantity limit.",
+  "previously_skipped" to "An earlier revision was skipped. This trade’s entry stayed closed.",
+  "entry_not_enabled" to "The entry was skipped because execution was not enabled.",
+  "invalid_instruction_time" to "The entry was skipped because its timing could not be verified.",
+  "operation_stopped" to "The session stopped before Crier sent the order to the broker.",
+  "revision_changed" to "A newer instruction arrived before Crier sent this order to the broker.",
+  "pricing_changed" to "The pricing settings changed before Crier sent this order to the broker.",
  )
  private val stages=mapOf(
   "sender_instruction_journaled" to "journaled",
@@ -68,6 +77,7 @@ object DecisionSummary {
   "cancel_requested" to "cancel_requested",
   "cancel_dispatch" to "cancel_requested",
   "entry_invalidated" to "invalidated",
+  "entry_timed_out" to "timed_out",
   "execution_complete" to "complete",
   "execution_started" to "execution_started"
  )
@@ -107,7 +117,15 @@ object DecisionSummary {
   "prior_order_evidence_unavailable" to "unknown",
   "entries_paused" to "paused",
   "expired" to "entry_expired",
-  "max_quantity" to "limit",
+  "max_age" to "max_age",
+  "max_quantity" to "max_quantity",
+  "previously_skipped" to "previously_skipped",
+  "entry_not_enabled" to "entry_not_enabled",
+  "invalid_instruction_time" to "invalid_instruction_time",
+  "operation_stopped" to "operation_stopped",
+  "revision_changed" to "revision_changed",
+  "pricing_changed" to "pricing_changed",
+  "entry_timed_out" to "timed_out",
   "age_or_revision_limit" to "limit",
   "too_old" to "limit"
  )
@@ -122,6 +140,7 @@ object DecisionSummary {
   val key=when(stage) {
    "broker_reconciled","reconciled","order_state" -> lookup(statuses,d.opt("status"),"broker_evidence")
    "execution_decision" -> lookup(states,d.opt("state"),"other")
+   "broker_not_submitted","order_not_submitted" -> lookup(reasons,d.opt("reason"),"not_submitted")
    "entry_deferred","execution_deferred","entry_skipped" -> lookup(reasons,d.opt("reason"),if(stage=="entry_skipped") "skipped" else "deferred")
    else -> lookup(stages,stage,"other")
   }
@@ -143,7 +162,7 @@ object DecisionSummary {
    val row=timeline.optJSONObject(i)
    val stage=row?.opt("stage"); val raw=row?.opt("detail"); var d=details(raw)
    if(stage=="order_state" && raw is String && statuses.containsKey(raw)) d=JSONObject().put("status",raw)
-   if(stage in setOf("entry_deferred","execution_deferred","entry_skipped") && raw is String && reasons.containsKey(raw)) d=JSONObject().put("reason",raw)
+   if(stage in setOf("entry_deferred","execution_deferred","entry_skipped","broker_not_submitted","order_not_submitted") && raw is String && reasons.containsKey(raw)) d=JSONObject().put("reason",raw)
    rows.put(JSONObject().put("stage",stage ?: JSONObject.NULL).put("details",d))
   }
   return describe(rows,limit)

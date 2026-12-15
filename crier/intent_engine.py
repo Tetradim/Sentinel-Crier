@@ -186,16 +186,19 @@ class IntentEngine(PolicyJournal):
             if prior and any(prior[k]!=e[k] for k in ('environment','symbol','asset')): raise ValueError('Trade identity changed')
             if prior and prior['sequence']==e['sequence'] and prior!=e: raise ValueError('Revision conflict')
             invalid=bool(row and row['invalid']) or e['action'] in ('cancel','exit')
-            skipped=bool(row and row['skipped']) or (e['action'] in ('enter','replace') and not settings['enabled'])
+            paused_at_receipt=e['action'] in ('enter','replace') and not settings['enabled']
+            skipped=bool(row and row['skipped']) or paused_at_receipt
             db.execute('INSERT INTO intent_events VALUES (?,?)',(e['event_id'],encoded))
             db.execute('INSERT INTO intent_event_index VALUES (?,?,?)',(e['event_id'],e['trade_id'],e['sequence']))
             if row is None: self.snapshot_policy(db,e,settings)
             desired=encoded if not prior or e['sequence']>prior['sequence'] else row['data']
             db.execute('INSERT OR REPLACE INTO intent_trades VALUES (?,?,?,?)',(e['trade_id'],desired,invalid,skipped))
-            if e['action'] in ('enter','replace') and not settings['enabled']:
+            if paused_at_receipt:
                 db.execute('INSERT OR IGNORE INTO intent_decisions VALUES (?,?,?)',
                            (e['event_id'],e['trade_id'],json.dumps(dict(state='skipped',reason='entries_paused'))))
         self._trace(e['trade_id'],'instruction_stored',e['event_id'],action=e['action'],sequence=e['sequence'],symbol=e['symbol'],asset=e['asset'],quantity=e['quantity'],limit_price=e['limit_price'],sender_created_at=e['created_at'],expires_at=e['expires_at'])
+        if paused_at_receipt:
+            self._trace(e['trade_id'],'entry_skipped',e['event_id'],reason='entries_paused')
         return {'state':'stored','trade_id':e['trade_id']}
     def status(self):
         with self._db() as db:
@@ -263,6 +266,7 @@ class IntentEngine(PolicyJournal):
         finally: self.worker.release()
         return results
     def _settle(self, tid, event, state, *, reason=None):
+        saved_reason=reason
         with self._db() as db:
             current=db.execute('SELECT data FROM intent_trades WHERE id=?',(tid,)).fetchone()[0]
             if json.loads(current)==event:
@@ -271,7 +275,7 @@ class IntentEngine(PolicyJournal):
                 saved_reason=reason if reason is not None else json.loads(prior[0]).get('reason') if prior else None
                 db.execute('INSERT OR REPLACE INTO intent_decisions VALUES (?,?,?)',
                            (event['event_id'],tid,json.dumps(dict(state=state,reason=saved_reason))))
-        self._trace(tid,'execution_decision',event.get('event_id'),state=state)
+        self._trace(tid,'execution_decision',event.get('event_id'),state=state,reason=saved_reason)
         if hasattr(self.broker,'settled_intent'):
             self.broker.settled_intent(event,state)
         return {'trade_id':tid,'state':state}

@@ -1146,6 +1146,31 @@
       ]
     },
     {
+      "id": "stale-entry-rejected",
+      "timeline": [
+        {"stage": "entry_skipped", "details": {"reason": "max_age"}}
+      ],
+      "expected": ["The entry was skipped because the instruction was older than the receiver allows."]
+    },
+    {
+      "id": "working-entry-timeout-is-not-cancel-confirmation",
+      "timeline": [
+        {"stage": "entry_timed_out"},
+        {"stage": "broker_reconciled", "details": {"status": "canceled"}}
+      ],
+      "expected": [
+        "The working entry reached its time limit. Check the broker status for cancellation and any fills.",
+        "The broker reports the order canceled; earlier fills may remain."
+      ]
+    },
+    {
+      "id": "entry-dispatch-stopped",
+      "timeline": [
+        {"stage": "broker_not_submitted", "details": {"reason": "operation_stopped"}}
+      ],
+      "expected": ["The session stopped before Crier sent the order to the broker."]
+    },
+    {
       "id": "unknown-secret-status",
       "timeline": [
         {

@@ -211,6 +211,9 @@ import Foundation
                 guard self.api === api, pair != nil else { return }
                 diagnosticStep(mutation.eventID, "reconciled", "client=\(mutation.clientID) broker=\(order.id) status=\(order.status) filled=\(order.filled_qty) average=\(order.filled_avg_price ?? "unavailable")")
                 try recordReconciliation(id: id, index: index, order: order)
+                if mutation.order?.status != order.status {
+                    diagnosticStep(mutation.eventID, "order_state", order.status)
+                }
                 freshIndexes.insert(index)
                 if order.status == "rejected" { try cancelRejectedEntry(tradeID: id, eventID: mutation.eventID) }
             } catch {
@@ -246,20 +249,26 @@ import Foundation
         }
         if !sell {
             guard let sample = access.clock() else {
-                diagnosticStep(e.event_id, "entry_deferred", "clock_changed: check device time and reconnect; cancellation/exit handling remains active")
+                diagnosticStep(e.event_id, "entry_deferred", "clock_changed")
                 access.message("New entry deferred: device clock changed. Check time and reconnect.")
                 return
             }
             let currentTime = sample.effective
             if let created = IntentEvent.date(e.created_at), created > sample.wall {
-                diagnosticStep(e.event_id, "entry_deferred", "Waiting for event creation time")
+                diagnosticStep(e.event_id, "entry_deferred", "future_created_at")
                 return
             }
-            guard trade.entrySkipped != true, access.entryAllowed(e.event_id),
-                  let created = IntentEvent.date(e.created_at), let expires = IntentEvent.date(e.expires_at), expires > currentTime,
-                  currentTime.timeIntervalSince(created) <= Double(hosting ? 30 : state.preferences.maxAgeSeconds),
-                  e.quantity <= (hosting ? 1000 : state.preferences.maxQuantity) else {
-                diagnosticStep(e.event_id, "entry_skipped", "Paused, expired, or outside local quantity/age limits")
+            let skipReason: String?
+            if trade.entrySkipped == true { skipReason = "previously_skipped" }
+            else if !access.entryAllowed(e.event_id) { skipReason = hosting ? "entry_not_enabled" : "entries_paused" }
+            else if let created = IntentEvent.date(e.created_at), let expires = IntentEvent.date(e.expires_at) {
+                if expires <= currentTime { skipReason = "expired" }
+                else if currentTime.timeIntervalSince(created) > Double(hosting ? 30 : state.preferences.maxAgeSeconds) { skipReason = "max_age" }
+                else if e.quantity > (hosting ? 1000 : state.preferences.maxQuantity) { skipReason = "max_quantity" }
+                else { skipReason = nil }
+            } else { skipReason = "invalid_instruction_time" }
+            if let skipReason {
+                diagnosticStep(e.event_id, "entry_skipped", skipReason)
                 try commit { $0.trades[id]!.completed = e.event_id }; return
             }
         }
@@ -370,6 +379,7 @@ import Foundation
             try mutation.validate(order, symbol: e.symbol)
             if let managed { try managed.bank.observe(managed.scope, order) }
             diagnosticStep(e.event_id, "broker_response", "client=\(clientID) broker=\(order.id) status=\(order.status) filled=\(order.filled_qty) average=\(order.filled_avg_price ?? "unavailable")")
+            diagnosticStep(e.event_id, "order_state", order.status)
             try commit { s in let index = s.trades[id]!.mutations.firstIndex { $0.clientID == clientID }!; s.trades[id]!.mutations[index].order = order; s.trades[id]!.mutations[index].brokerResponseSession = timerSession }
             if order.status == "rejected" { try cancelRejectedEntry(tradeID: id, eventID: e.event_id) }
         } catch is IntentDispatchRefused {

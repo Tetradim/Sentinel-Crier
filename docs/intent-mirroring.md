@@ -6,6 +6,15 @@ Crier now has a separate **intent** path: the host creates a durable instruction
 
 In the native apps, choose **Host** on the sender and **Receive** on each follower. Share a separate short-lived invitation with each follower. The configured HTTPS connection service handles transport across different networks; no customer router port or common Wi-Fi is required. Connect each device's own brokerage account, review the local settings, and explicitly enable entries. See the [current setup guide](../README.md) and [execution policies](execution-policies.md).
 
+### iPhone host and Windows receiver for the paper beta
+
+1. On the iPhone, open **Webull host → Alpaca PAPER**, select **Webull sandbox**, and connect the approved Webull gateway. Under **Private PAPER receiver route**, create the route if needed. Select **Create single-use receiver invitation** and share it privately. An Alpaca Paper host can instead create an invitation in its **Host** setup.
+2. On Windows, open **Host / Receive** and paste the full link into **Host invitation / code**. Enter the Windows receiver's own Alpaca Paper credentials or reuse its previously saved paper credentials. Leave **Allow connection to a live-money account** unchecked. Click **Receive / reconnect** and verify that the account shows **Paper** and the role is **Receive**. The invite is single-use and expires after ten minutes.
+3. Review pricing, sizing, and the option-entry timeout. Select **Enable new entries** and confirm. Start with one paper contract. Check both broker records and open **What happened?** on Windows to see the receiver's saved decision and broker status.
+4. To reconnect the same Windows receiver, leave the invitation field blank and use **Receive / reconnect**. Review open orders and the entry setting before continuing. After the iPhone locks or switches apps, reopen Crier and use **Connect / reconnect Webull** to check the saved source session. Broker orders can still fill while Crier is paused. Windows can continue processing instructions it has already received while the host is offline.
+
+The iPhone Webull host screen sends instructions to an **Alpaca Paper** receiver. TestFlight distribution and the broker environment are independent.
+
 ### Advanced: your own relay service
 
 1. Run the PC service with `python -m crier serve` and open `/intent`. Unlock with the Crier owner token. This instance can be only a relay, or also a trading device.

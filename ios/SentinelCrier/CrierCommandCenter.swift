@@ -96,6 +96,7 @@ struct CrierCommandCenter: View {
             if account != nil { routes.dismissStopStatus() }
         }
         .task(id: scenePhase) {
+            guard !Task.isCancelled else { return }
             connections.suspend(scenePhase != .active)
             await routes.sceneActive(scenePhase == .active)
             guard scenePhase == .active else { return }

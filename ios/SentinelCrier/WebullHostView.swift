@@ -31,14 +31,21 @@ struct WebullHostView: View {
                     Text("Webull production — real orders").tag("production")
                 }
                 Toggle(environment == "production" ? "I acknowledge REAL Webull orders → Alpaca PAPER instructions" : "I acknowledge Webull sandbox → Alpaca PAPER instructions", isOn: $acknowledged)
-                Text("Keep Crier open to publish queued instructions and reconcile source orders. Unknown source outcomes are never automatically resubmitted.").font(.footnote)
+                Text("Keep Crier open to publish instructions and check source orders. After locking the phone or switching apps, return here and reconnect Webull. Orders already at either broker can still fill.").font(.footnote)
             }
             Section("Crier customer and Webull authorization") {
                 NavigationLink("Crier sign-in and session refresh", destination: ProviderConnectionsView())
                 Text(connections.customer == nil ? "Sign in to Crier first. No brokerage secrets are stored on this device." : "Crier customer signed in. Webull consent is handled on its official site.")
                 TextField("Trusted HTTPS Webull gateway URL", text: $service).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 Text("Only enter your deployed, trusted Crier Webull gateway. Checking sends your Crier customer token to that service and pins its URL to this journal.").font(.caption)
-                Button("Check Webull service and connection") { Task { await host.connect(service: service, environment: environment, customer: connections.customer) } }
+                Button("Connect / reconnect Webull") {
+                    Task {
+                        await host.connect(service: service, environment: environment, customer: connections.customer)
+                        if host.connection?.state == "connected" {
+                            await host.reconcile(customer: connections.customer, automatic: true)
+                        }
+                    }
+                }
                 Button("Authorize selected Webull environment") {
                     Task { if let url = await host.authorize(environment: environment, customer: connections.customer) { openURL(url) } }
                 }.disabled(host.capabilities == nil)
@@ -110,7 +117,14 @@ struct WebullHostView: View {
         .onChange(of: environment) { _ in acknowledged = false; host.clearConnection() }
         .onChange(of: service) { _ in acknowledged = false; host.clearConnection() }
         .onChange(of: customerIdentity) { _ in acknowledged = false; host.clearConnection() }
+        .onChange(of: scenePhase) { phase in
+            guard phase != .active else { return }
+            confirmation = nil
+            acknowledged = false
+            host.setActive(false)
+        }
         .task(id: scenePhase) {
+            guard !Task.isCancelled else { return }
             host.setActive(scenePhase == .active)
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
@@ -121,7 +135,11 @@ struct WebullHostView: View {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
             }
         }
-        .onDisappear { host.setActive(false) }
+        .onDisappear {
+            confirmation = nil
+            acknowledged = false
+            host.setActive(false)
+        }
         .alert(item: $confirmation) { value in
             Alert(title: Text("Confirm \(value.action)\(value.environment == "production" ? " · REAL Webull" : " · sandbox")?"),
                   message: Text("\(value.symbol) · \(value.quantity) units @ \(value.price). Receiver: Alpaca PAPER. Instructions publish before source fills. Revision/exit first reconcile cancellations; source rejection may leave different receiver holdings. Existing fills require an explicit exit."),

@@ -31,7 +31,16 @@ enum DecisionSummary {
         "complete": "Local instruction processing completed; a fill is not confirmed.",
         "execution_started": "Local execution checks started; submission is not confirmed.",
         "other": "Additional evidence was recorded; its meaning is unavailable.",
-        "empty": "No decision evidence is recorded yet."
+        "empty": "No decision evidence is recorded yet.",
+        "timed_out": "The working entry reached its time limit. Check the broker status for cancellation and any fills.",
+        "max_age": "The entry was skipped because the instruction was older than the receiver allows.",
+        "max_quantity": "The entry was skipped because it exceeded the receiver’s quantity limit.",
+        "previously_skipped": "An earlier revision was skipped. This trade’s entry stayed closed.",
+        "entry_not_enabled": "The entry was skipped because execution was not enabled.",
+        "invalid_instruction_time": "The entry was skipped because its timing could not be verified.",
+        "operation_stopped": "The session stopped before Crier sent the order to the broker.",
+        "revision_changed": "A newer instruction arrived before Crier sent this order to the broker.",
+        "pricing_changed": "The pricing settings changed before Crier sent this order to the broker.",
     ]
     private static let stages: [String: String] = [
         "sender_instruction_journaled": "journaled",
@@ -66,6 +75,7 @@ enum DecisionSummary {
         "cancel_requested": "cancel_requested",
         "cancel_dispatch": "cancel_requested",
         "entry_invalidated": "invalidated",
+        "entry_timed_out": "timed_out",
         "execution_complete": "complete",
         "execution_started": "execution_started"
     ]
@@ -105,7 +115,15 @@ enum DecisionSummary {
         "prior_order_evidence_unavailable": "unknown",
         "entries_paused": "paused",
         "expired": "entry_expired",
-        "max_quantity": "limit",
+        "max_age": "max_age",
+        "max_quantity": "max_quantity",
+        "previously_skipped": "previously_skipped",
+        "entry_not_enabled": "entry_not_enabled",
+        "invalid_instruction_time": "invalid_instruction_time",
+        "operation_stopped": "operation_stopped",
+        "revision_changed": "revision_changed",
+        "pricing_changed": "pricing_changed",
+        "entry_timed_out": "timed_out",
         "age_or_revision_limit": "limit",
         "too_old": "limit"
     ]
@@ -126,6 +144,7 @@ enum DecisionSummary {
         switch stage {
         case "broker_reconciled", "reconciled", "order_state": key = lookup(statuses, d["status"], "broker_evidence")
         case "execution_decision": key = lookup(states, d["state"], "other")
+        case "broker_not_submitted", "order_not_submitted": key = lookup(reasons, d["reason"], "not_submitted")
         case "entry_deferred", "execution_deferred", "entry_skipped": key = lookup(reasons, d["reason"], stage == "entry_skipped" ? "skipped" : "deferred")
         default: key = lookup(stages, stage, "other")
         }
@@ -144,8 +163,17 @@ enum DecisionSummary {
         }
         return result
     }
-    /// Free text from older journals cannot prove a status or fill.
     static func fromTimeline(_ timeline: [DiagnosticStep], limit: Int = 8) -> [String] {
-        describe(timeline.map { ["stage": $0.stage, "details": details($0.detail)] }, limit: limit)
+        describe(timeline.map { step in
+            var evidence = details(step.detail)
+            switch step.stage {
+            case "order_state" where statuses[step.detail] != nil:
+                evidence["status"] = step.detail
+            case "entry_deferred", "execution_deferred", "entry_skipped", "order_not_submitted", "broker_not_submitted":
+                if reasons[step.detail] != nil { evidence["reason"] = step.detail }
+            default: break
+            }
+            return ["stage": step.stage, "details": evidence]
+        }, limit: limit)
     }
 }

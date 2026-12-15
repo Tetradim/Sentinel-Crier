@@ -244,6 +244,7 @@ final class AlpacaWorkspace: ObservableObject {
             try await activateIntent(api: client, account: current.id)
             guard foreground, generation == scopeGeneration, !Task.isCancelled else { throw AlpacaError.invalid("Connection interrupted. Reconnect explicitly.") }
             suspended = false
+            lifecycle = "Foreground • keep Crier open for delivery"
         } else { suspended = true }
     }
     private func activateIntent(api: AlpacaREST, account: String) async throws {
@@ -371,18 +372,29 @@ final class AlpacaWorkspace: ObservableObject {
         }
         message = "OAuth credential saved; reconnect explicitly. No trading or publishing permission was enabled."
     }
+    // Routed workspaces require explicit reconnect. Fence all routes before any
+    // asynchronous drain so a late background task cannot disconnect a resumed route.
+    func setRouteForeground(_ active: Bool) {
+        foreground = active
+        if active {
+            lifecycle = account == nil ? "Reconnect required • saved connection retained" : "Foreground • keep Crier open for delivery"
+        } else {
+            oauthStopWorkers()
+            lifecycle = "Crier paused • reopen and reconnect to check saved orders"
+        }
+    }
+
     func sceneActive(_ active: Bool) async {
+        if routeRegistry != nil {
+            setRouteForeground(active)
+            if !active { await drainStoppedWork() }
+            return
+        }
         foreground = active
         if !active {
-            if routeRegistry != nil {
-                oauthStopWorkers()
-                await drainStoppedWork()
-                suspended = false
-            } else {
-                suspended = account != nil
-                readiness.invalidate(); scopeGeneration = UUID()
-                api?.invalidate(); intent?.disconnect()
-            }
+            suspended = account != nil
+            readiness.invalidate(); scopeGeneration = UUID()
+            api?.invalidate(); intent?.disconnect()
             review = nil
             lifecycle = "Background / suspended • automatic execution stopped; open Crier to reconcile"
             return
