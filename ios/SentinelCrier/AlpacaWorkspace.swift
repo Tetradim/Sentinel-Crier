@@ -377,7 +377,7 @@ final class AlpacaWorkspace: ObservableObject {
     func setRouteForeground(_ active: Bool) {
         foreground = active
         if active {
-            lifecycle = account == nil ? "Reconnect required • saved connection retained" : "Foreground • keep Crier open for delivery"
+            lifecycle = account == nil ? "Foreground • connect or reuse saved setup" : "Foreground • keep Crier open for delivery"
         } else {
             oauthStopWorkers()
             lifecycle = "Crier paused • reopen and reconnect to check saved orders"

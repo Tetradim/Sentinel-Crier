@@ -19,7 +19,7 @@ import XCTest
         await routes.sceneActive(true)
         release?.resume()
         await sleeping.value
-        XCTAssertTrue(workspace.lifecycle.contains("Reconnect required"))
+        XCTAssertTrue(workspace.lifecycle.contains("connect or reuse saved setup"))
         XCTAssertFalse(controller.connected)
     }
 
