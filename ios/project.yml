@@ -84,6 +84,8 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
+        # Transport and secure storage use Apple's system frameworks.
+        ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
