@@ -60,6 +60,10 @@ jobs:
           npm exec --yes --package deno@2.9.6 -- deno test supabase/functions/crier/gateway_test.ts supabase/functions/crier/stream_test.ts
           npm exec --yes --package deno@2.9.6 -- deno check supabase/functions/crier/index.ts
           npm exec --yes --package deno@2.9.6 -- deno lint supabase/functions/crier
+      - name: Personal Webull relay scope checks (no broker calls)
+        run: |
+          npm exec --yes --package deno@2.9.6 -- deno test --allow-env supabase/tests/personal-webull-relay.test.ts
+          npm exec --yes --package deno@2.9.6 -- deno check supabase/functions/crier-webull-live/index.ts supabase/functions/crier-webull-paper/index.ts
       - name: Offline Webull Connect contract checks (no broker calls)
         run: |
           npm exec --yes --package deno@2.9.6 -- deno test supabase/webull-connect

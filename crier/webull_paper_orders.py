@@ -1,4 +1,4 @@
-"""Durable, account-bound Webull PaperTrade order lifecycle."""
+"""Durable, account-bound Webull Personal Trading API order lifecycle."""
 
 from contextlib import closing
 from datetime import datetime
@@ -20,11 +20,14 @@ STATUS = {
 }
 
 
+WebullEnvironment = Literal["sandbox", "production"]
+
+
 class PaperOrder(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     client_order_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     account_id: str = Field(min_length=1, max_length=128)
-    environment: Literal["sandbox"]
+    environment: WebullEnvironment
     asset: Literal["stock", "option"]
     symbol: str = Field(pattern=r"^[A-Z][A-Z0-9.\-]{0,20}$")
     quantity: int = Field(ge=1, le=1000)
@@ -71,10 +74,27 @@ def receipt_for(order, status="unknown", broker_id=None, filled=0, average=None)
 
 
 class PaperOrders:
-    def __init__(self, path, account_id, broker, stocks=("SPY", "AAPL")):
+    def __init__(self, path, account_id, broker, stocks=("SPY", "AAPL"), *, environment="sandbox"):
         self.path, self.account_id, self.broker, self.stocks = path, account_id, broker, tuple(stocks)
+        self.environment = environment
         self.lock = Lock()
         with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS webull_journal_scope (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                environment TEXT NOT NULL, account TEXT NOT NULL)""")
+            scope = db.execute("SELECT environment, account FROM webull_journal_scope").fetchone()
+            if scope is None:
+                legacy = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'"
+                ).fetchone()
+                if legacy and (environment != "sandbox" or db.execute(
+                    "SELECT 1 FROM paper_orders WHERE account <> ? LIMIT 1", (account_id,)
+                ).fetchone()):
+                    raise ValueError("Use a separate order journal for this Webull environment and account")
+                db.execute("INSERT INTO webull_journal_scope VALUES (1, ?, ?)", (environment, account_id))
+            elif scope != (environment, account_id):
+                raise ValueError("Webull order journal is pinned to a different environment or account")
             db.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
                 id TEXT PRIMARY KEY, account TEXT NOT NULL, symbol TEXT NOT NULL,
                 side TEXT NOT NULL, order_json TEXT NOT NULL, receipt_json TEXT NOT NULL,
@@ -115,8 +135,9 @@ class PaperOrders:
         return self._save(db, order.client_order_id, receipt)
 
     def submit(self, order):
-        if order.account_id != self.account_id or not 0 < Decimal(order.limit_price) <= 100000:
-            raise OrderRefused("Order is outside the configured paper account or price range")
+        if (order.environment != self.environment or order.account_id != self.account_id
+                or not 0 < Decimal(order.limit_price) <= 100000):
+            raise OrderRefused("Order is outside the configured Webull account or price range")
         if order.asset == "option":
             option_parts(order.symbol)
         elif order.symbol not in self.stocks:

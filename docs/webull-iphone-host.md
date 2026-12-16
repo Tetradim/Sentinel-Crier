@@ -6,9 +6,7 @@ This route is for orders entered **inside Crier on iPhone**, using the customer'
 
 The candidate native Webull Host screen has its own recovery journal and Keychain pairing. The candidate server gateway validates customer/account scope and durably reserves source order identities. Existing intent-v1 transport and the Windows Alpaca-paper executor are reused.
 
-**This is not an activated Webull integration.** The Webull Connect application is still pending approval. The authorization coordinator/token-custody bridge, secure browser callback and deployable function are now composed; see [authorization service assembly](webull-authorization-deployment.md). Approved account/contract/order resource binding, protected configuration, deployment and actual sandbox acceptance remain unfinished. Unconfigured capability checks remain unavailable; fixtures do not supply a real account.
-
-The gateway implementation is in `supabase/webull-host/`; its integration notes identify the exact provider boundary. [Existing Connect authorization components](webull-server-operations.md) now back the composed authorization runtime, not a deployed customer trading service. [Webull's official Connect overview](https://developer.webull.com/apis/docs/connect-api/about-connect-api/) requires approved application details and sandbox testing. Its [OAuth guide](https://developer.webull.com/apis/docs/connect-api/authentication/) keeps application secrets server-side. Connect resource paths must not be inferred from personal Trading API examples.
+The personal Trading API gateway supports an owner-operated Webull account. The separate Webull Connect integration is for a hosted service that authorizes customers' accounts. Its approved broker binding is pending. See the [authorization deployment guide](webull-authorization-deployment.md) and [Webull Connect overview](https://developer.webull.com/apis/docs/connect-api/about-connect-api/).
 
 ## Personal Webull PaperTrade gateway
 
@@ -35,9 +33,33 @@ The phone's existing Crier session authorizes capabilities, account lookup, posi
 
 The request queue is scoped to the configured owner. Windows receives a one-time claim for each request and skips requests that expire before dispatch. If the host receives an uncertain result, it reconciles using the existing client order ID. The queue and Windows gateway both preserve that identity on retries. Webull brokerage keys and signing remain on Windows.
 
+## Activate the owner-operated production gateway
+
+The Supabase endpoint is `https://afvumgzbfqyrugjqrteu.supabase.co/functions/v1/crier-webull-live`. It returns a configuration error until the confirmed Crier owner and the production worker token are set. The relay uses the project's existing owner-scoped queue. The Crier owner and worker token must both differ from the sandbox configuration. For a service that holds or uses customers' Webull credentials on their behalf, confirm the integration model with Webull and use its approved Connect route where required.
+
+1. The client signs in to **Provider connections** on the TestFlight iPhone using the project's `crier-oauth` endpoint. If they are new to Crier, they create their own login, confirm the email if prompted, then sign in. Identify that confirmed Supabase Auth UUID. The client applies for and enables **production Trading** under their own Webull Developer Console, creates the app key and secret, and confirms the brokerage account to use. Options require the relevant account permissions. The client completes any Webull App verification prompts themselves.
+2. On the account owner's always-on gateway machine, install the Webull SDK 3.1.2 runtime used for PaperTrade in a dedicated Python environment. Keep the production credentials in that machine's protected secret store and inject them only into the gateway process. Use the SDK's production account-list call to resolve the exact broker API account ID. The production settings below accompany the project, publishable key, local worker token and durable journal settings described above.
+
+   | Setting | Where it is used |
+   | --- | --- |
+   | `CRIER_WEBULL_LIVE_OWNER_ID` | Supabase Edge Function secret for the client's confirmed Crier Auth UUID |
+   | `CRIER_WEBULL_LIVE_WORKER_TOKEN` | Supabase Edge Function secret, with a unique URL-safe token of 32–128 characters |
+   | `CRIER_WEBULL_ENVIRONMENT=production` | Both Windows processes, selecting the production relay and loopback port 8767 |
+   | `CRIER_WEBULL_WORKER_TOKEN` | Windows worker only, value matches the hosted `CRIER_WEBULL_LIVE_WORKER_TOKEN` |
+   | `WEBULL_LIVE_APP_KEY`, `WEBULL_LIVE_APP_SECRET`, `WEBULL_LIVE_ACCOUNT_ID` | Gateway only |
+   | `CRIER_WEBULL_OWNER_ID` | Gateway only, value matches the hosted production owner |
+   | `CRIER_WEBULL_TOKEN_DIR`, `CRIER_WEBULL_ORDER_DB` | Gateway only, separate production files owned by the account operator |
+   | `CRIER_WEBULL_ENABLE_LIVE_ORDERS=true` | Gateway only, set after account verification and the client's decision to activate real orders |
+
+3. Launch `python -m crier.webull_personal_gateway` and `python -m crier.webull_relay_worker` under the production settings. Leave live order submission disabled and verify `GET /v1/connection?environment=production` through the hosted route with the client's Crier session. It must identify the pinned account. A pending Webull verification or wrong account fails the check. Source lookup and cancellation of existing journaled orders remain available if submission is later disabled.
+4. After the client authorizes activation, enable live submissions and restart the gateway using the same journal. In **Webull Host** on iPhone, enter the secure endpoint above, select **Webull production** and check the account. Create a fresh **PAPER receiver** invitation and pair Windows using its own Alpaca Paper profile. Keep receiver entry execution paused until the correct paper account and pairing are visible. Keep the gateway and worker running during trading.
+5. For end-to-end acceptance, the client reviews and confirms their own order **inside Crier**. Check the Webull order ID and the Windows Alpaca Paper order receipt using the exact symbol and side. Verify the exit and check each broker's remaining position independently. Record transport time, broker acknowledgment time and fill time separately.
+
+See [Webull's individual Trading API application steps](https://developer.webull.com/apis/docs/authentication/IndividualApplicationAPI/) and [Webull token verification](https://developer.webull.com/apis/docs/authentication/overview/).
+
 ## Candidate customer flow after service activation
 
-1. Install a signed Crier build on the iPhone. Apple enrollment/signing is still deferred.
+1. Install the current Sentinel Crier build from TestFlight on the iPhone.
 2. Sign in to the Crier customer service through Provider connections. The Webull service must verify customers against the same configured authentication project.
 3. Open **Webull Host** from Home. Configure the trusted Webull gateway, select sandbox or production, and check its capabilities/connection. Complete official Webull browser authorization when offered, then check the connection again.
 4. Create the separate **PAPER receiver** host route and share a private single-use invitation.
